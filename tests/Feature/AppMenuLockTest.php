@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\LicenseApp;
+use App\Models\LicenseAppFeature;
 use App\Models\LicenseCompany;
 use App\Models\MasterApp;
 use App\Models\MasterAppFeature;
@@ -44,7 +45,7 @@ it('shows the menu tree and locks a parent menu under one FLK', function () {
 
     $ids = MasterAppMenu::where('parent', 'Early Warning')->pluck('id')->all();
     $this->actingAs($this->user)->post("/master/apps/{$this->hash}/routes/menus/lock", ['menu_ids' => $ids, 'feature_name' => 'Early Warning'])
-        ->assertSessionHas('success');
+        ->assertSessionHas('flk_issued', fn ($f) => $f['menu'] === 'Early Warning');
 
     expect(MasterAppFeature::where('app_code', 'ermv3')->count())->toBe(1)
         ->and(MasterAppFeatureRoute::pluck('pattern')->sort()->values()->all())->toBe(['early-warning.data.*', 'early-warning.upload.*'])
@@ -83,4 +84,17 @@ it('names the locked menus on the licence page', function () {
         ->assertSee('Early Warning Data')->assertSee('🔒 Early Warning')
         ->assertSee('🔒 Kunci FLK')
         ->assertSee('Feature lama tanpa menu (1)');
+});
+
+it('adds a menu locked from the licence page to that licence and shows the FLK', function () {
+    $key = 'LIC-MENU-TEST-0002';
+    $company = LicenseCompany::create(['company_id' => 1, 'license_key' => $key, 'license_key_hash' => LicenseCompany::hashKey($key), 'status' => 'active', 'activated_at' => now(), 'max_installations' => 1]);
+    $licenseApp = LicenseApp::create(['license_company_id' => $company->id, 'app_code' => 'ermv3', 'status' => 'active', 'max_installations' => 1]);
+    LicenseAppFeature::create(['license_app_id' => $licenseApp->id, 'app_code' => 'ermv3', 'feature_key' => 'other', 'status' => 'active']);
+    $ids = MasterAppMenu::where('parent', 'Early Warning')->pluck('id')->all();
+    $this->actingAs($this->user)->post("/master/apps/{$this->hash}/routes/menus/lock", ['menu_ids' => $ids, 'feature_name' => 'Early Warning', 'license_app_id' => $licenseApp->id])
+        ->assertSessionHas('flk_issued', fn ($f) => str_starts_with((string) $f['key'], 'FLK-'));
+    $featureKey = MasterAppFeature::where('app_code', 'ermv3')->value('feature_key');
+    expect($licenseApp->features()->where('feature_key', $featureKey)->where('status', 'active')->exists())->toBeTrue();
+    $this->actingAs($this->user)->get("/master/apps/{$this->hash}/routes")->assertOk()->assertSee('FLK terbit')->assertSee('Input License');
 });

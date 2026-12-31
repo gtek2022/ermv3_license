@@ -41,7 +41,7 @@ it('locks a group, frees one route and removes the rule', function () {
 
 it('derives the FLK key from the route pattern and can reuse an existing FLK', function () {
     $this->actingAs($this->user)->post("/master/apps/{$this->hash}/routes/lock", ['pattern' => 'kpi.*', 'feature_name' => 'KPI Lead Time'])
-        ->assertSessionHas('success', fn ($m) => str_contains($m, 'FLK: FLK-'));
+        ->assertSessionHas('flk_issued', fn ($f) => str_starts_with((string) $f['key'], 'FLK-') && $f['menu'] === 'KPI Lead Time');
 
     $feature = MasterAppFeature::where('app_code', 'pds')->sole();
     expect($feature->feature_key)->toBe('route_kpi')->and($feature->name)->toBe('KPI Lead Time')->and($feature->requires_license)->toBeTrue();

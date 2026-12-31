@@ -98,7 +98,7 @@
                         @else
                             <form method="POST" action="{{ route('master.apps.routes.menus.lock', $masterAppHash) }}" style="margin:0;display:flex;gap:.2rem;"
                                   data-confirm="Kunci menu {{ $menu->label }} dengan FLK? Berlaku untuk semua lisensi {{ $la->app_code }}." data-confirm-type="info">
-                                @csrf <input type="hidden" name="menu_ids[]" value="{{ $menu->id }}"><input type="hidden" name="feature_name" value="{{ $menu->label }}">
+                                @csrf <input type="hidden" name="menu_ids[]" value="{{ $menu->id }}"><input type="hidden" name="feature_name" value="{{ $menu->label }}"><input type="hidden" name="license_app_id" value="{{ $la->id }}">
                                 <button class="btn btn-primary btn-sm" style="font-size:.6rem;padding:.15rem .45rem;">🔒 Kunci FLK</button>
                             </form>
                         @endif

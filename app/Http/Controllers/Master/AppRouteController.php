@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Master;
 
 use App\Http\Controllers\Controller;
+use App\Models\LicenseApp;
+use App\Models\LicenseAppFeature;
 use App\Models\LicenseFeatureActivation;
 use App\Models\LicenseInstallation;
 use App\Models\LicenseLogsAudit;
@@ -95,10 +97,7 @@ class AppRouteController extends Controller
         $feature = MasterAppFeature::where('app_code', $app->code)->where('feature_key', $featureKey)->first();
         LicenseLogsAudit::record('route_locked', 'master_app', $app->id, ['new' => ['pattern' => $rule->pattern, 'feature_key' => $featureKey]]);
 
-        $flk = $feature?->retrieveFeatureLicenseKey();
-
-        return back()->with('success', 'Menu "'.$featureName.'" ('.$data['pattern'].') dikunci.'
-            .($flk ? ' FLK: '.$flk.'.' : '').' Client menerapkannya di heartbeat berikutnya.');
+        return back()->with('flk_issued', $this->issuedPayload($app, $feature, $data['pattern']));
     }
 
     /**
@@ -112,6 +111,7 @@ class AppRouteController extends Controller
             'menu_ids.*' => 'integer',
             'feature_name' => 'required|string|max:255',
             'feature_id' => 'nullable|integer',
+            'license_app_id' => 'nullable|integer',
         ]);
         $menus = MasterAppMenu::where('app_code', $app->code)->whereIn('id', $data['menu_ids'])->get();
         abort_if($menus->isEmpty(), 404);
@@ -128,10 +128,49 @@ class AppRouteController extends Controller
         }
         LicenseLogsAudit::record('menu_locked', 'master_app', $app->id, ['new' => ['menus' => $menus->pluck('label')->all(), 'patterns' => $patterns->all(), 'feature_key' => $featureKey]]);
 
-        $flk = MasterAppFeature::where('app_code', $app->code)->where('feature_key', $featureKey)->first()?->retrieveFeatureLicenseKey();
+        $feature = MasterAppFeature::where('app_code', $app->code)->where('feature_key', $featureKey)->first();
+        $licenseApp = ! empty($data['license_app_id'])
+            ? LicenseApp::with('licenseCompany.company')->where('app_code', $app->code)->find($data['license_app_id'])
+            : null;
+        if ($licenseApp && $feature) {
+            $this->entitle($licenseApp, $feature);
+        }
 
-        return back()->with('success', 'Menu "'.$featureName.'" dikunci ('.$patterns->implode(', ').').'
-            .($flk ? ' FLK: '.$flk.'.' : '').' Client menerapkannya di heartbeat berikutnya.');
+        return back()->with('flk_issued', $this->issuedPayload($app, $feature, $menus->pluck('label')->implode(', '), $licenseApp));
+    }
+
+    /**
+     * Include a locked menu in a licence, so the FLK handed to that customer opens it.
+     *
+     * Only needed when the licence restricts features; a licence without entitlement rows already
+     * includes everything.
+     */
+    protected function entitle(LicenseApp $licenseApp, MasterAppFeature $feature): void
+    {
+        if ($licenseApp->features()->doesntExist()) {
+            return;
+        }
+        LicenseAppFeature::updateOrCreate(
+            ['license_app_id' => $licenseApp->id, 'feature_key' => $feature->feature_key],
+            ['app_code' => $licenseApp->app_code, 'status' => 'active', 'created_by' => auth()->id()]
+        );
+    }
+
+    /**
+     * What the admin hands to the customer after locking a menu: the FLK and how to use it.
+     *
+     * @return array{menu: string, app: string, key: string|null, term: string, customer: string|null}
+     */
+    protected function issuedPayload(MasterApp $app, ?MasterAppFeature $feature, string $menus, ?LicenseApp $licenseApp = null): array
+    {
+        return [
+            'menu' => $feature?->name ?? $menus,
+            'menus' => $menus,
+            'app' => $app->name.' ('.$app->code.')',
+            'key' => $feature?->retrieveFeatureLicenseKey(),
+            'term' => $feature?->validityLabel() ?? '-',
+            'customer' => $licenseApp?->licenseCompany?->company?->name,
+        ];
     }
 
     /**

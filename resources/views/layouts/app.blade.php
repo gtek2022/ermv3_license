@@ -755,6 +755,9 @@
     {{-- ══ TOAST CONTAINER ════════════════════════════════════════════════════ --}}
     <div class="g-toast-container" id="gToastContainer"></div>
 
+    @if(session('flk_issued'))
+        @include('partials.flk-issued', ['flk' => session('flk_issued')])
+    @endif
     {{-- ══ FLASH → TOAST (server-side sessions) ══════════════════════════════ --}}
     @if(session('success') && ! session('new_license_key'))
     <script>document.addEventListener('DOMContentLoaded',function(){GToast.success(@json(session('success')));});</script>
