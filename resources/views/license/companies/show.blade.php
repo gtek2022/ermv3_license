@@ -412,6 +412,16 @@ document.addEventListener('DOMContentLoaded', function() {
                 @endif
             </div>
 
+            @if($appMenus->isNotEmpty())
+                @include('license.companies.partials.menu-table')
+                @php
+                    // Feature rows that lock no route: left over from the hand-typed feature list.
+                    $allMasterFeatures = $allMasterFeatures->reject(fn ($f) => $routeRules->has($f->id));
+                @endphp
+                <details style="margin-top:1rem;">
+                    <summary style="cursor:pointer;font-size:.74rem;color:#64748b;font-weight:600;">Feature lama tanpa menu ({{ $allMasterFeatures->count() }}) — tidak mengunci apa pun di client v2</summary>
+                    <div style="margin-top:.5rem;">
+            @endif
             @if($allMasterFeatures->isEmpty())
                 <div style="font-size:.78rem;color:#94a3b8;padding:.5rem 0;">
                     Belum ada fitur terdaftar. Tambahkan di <a href="{{ route('master.apps.show', Hashids::encode(\App\Models\MasterApp::where('code',$la->app_code)->value('id'))) }}" style="color:#1a3a6b;">Master → Apps → {{ $la->app_code }}</a>.
@@ -706,6 +716,10 @@ document.addEventListener('DOMContentLoaded', function() {
             </div>
             @endif
             @endif
+            @endif
+            @if($appMenus->isNotEmpty())
+                    </div>
+                </details>
             @endif
 
         </div>

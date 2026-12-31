@@ -76,6 +76,11 @@ it('names the locked menus on the licence page', function () {
     LicenseApp::create(['license_company_id' => $company->id, 'app_code' => 'ermv3', 'status' => 'active', 'max_installations' => 1]);
     app(RouteRuleService::class)->lock('ermv3', 'early-warning.data.*', 'route_ew', 'Early Warning');
 
+    MasterAppFeature::create(['app_code' => 'ermv3', 'feature_key' => 'asdasd', 'name' => 'Typed by hand', 'requires_license' => true, 'is_active' => true]);
+
     $this->actingAs($this->user)->get('/licenses/'.Hashids::encode($company->id))->assertOk()
-        ->assertSee('Early Warning › Early Warning Data');
+        ->assertSee('3 menu dari heartbeat client terakhir')
+        ->assertSee('Early Warning Data')->assertSee('🔒 Early Warning')
+        ->assertSee('🔒 Kunci FLK')
+        ->assertSee('Feature lama tanpa menu (1)');
 });
