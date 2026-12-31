@@ -9,6 +9,7 @@ use App\Models\LicenseCompany;
 use App\Models\LicenseInstallation;
 use App\Models\LicenseLogsAudit;
 use App\Models\MasterApp;
+use App\Models\MasterAppFeature;
 use App\Models\MasterCompany;
 use App\Services\CompanyKeyService;
 use Carbon\Carbon;
@@ -495,7 +496,7 @@ class LicenseCompanyController extends Controller
 
         if ($existing) {
             if ($existing->status === 'active') {
-                return back()->withErrors(['feature_key' => 'Feature already licensed for this app.']);
+                return back()->withErrors(['feature_key' => 'FLK "'.$this->flkName($licenseApp->app_code, $data['feature_key']).'" sudah aktif di lisensi ini.']);
             }
 
             $previousStatus = $existing->status;
@@ -510,7 +511,7 @@ class LicenseCompanyController extends Controller
                 'new' => ['feature_key' => $existing->feature_key, 'status' => 'active'],
             ]);
 
-            return back()->with('success', 'Feature "'.$data['feature_key'].'" diaktifkan kembali (sebelumnya '.$previousStatus.').');
+            return back()->with('success', 'FLK "'.$this->flkName($licenseApp->app_code, $data['feature_key']).'" aktif kembali di lisensi ini.');
         }
 
         LicenseAppFeature::create([
@@ -526,7 +527,7 @@ class LicenseCompanyController extends Controller
             'new' => ['feature_key' => $data['feature_key']],
         ]);
 
-        return back()->with('success', 'Feature "'.$data['feature_key'].'" added to license.');
+        return back()->with('success', 'FLK "'.$this->flkName($licenseApp->app_code, $data['feature_key']).'" aktif di lisensi ini. Customer bisa membuka menunya dengan FLK tersebut.');
     }
 
     /**
@@ -563,7 +564,7 @@ class LicenseCompanyController extends Controller
          */
         $feature->update(['status' => 'revoked']);
 
-        return back()->with('success', 'Fitur "'.$feature->feature_key.'" dicabut dari lisensi — modul terkunci di client pada sync berikutnya.');
+        return back()->with('success', 'FLK "'.$this->flkName($licenseApp->app_code, $feature->feature_key).'" dicabut dari lisensi ini. Menu terkunci lagi di client pada heartbeat berikutnya.');
     }
 
     /**
@@ -575,14 +576,26 @@ class LicenseCompanyController extends Controller
 
         $feature = LicenseAppFeature::findOrFail($featureId);
 
-        LicenseApp::where('id', $feature->license_app_id)
+        $licenseApp = LicenseApp::where('id', $feature->license_app_id)
             ->where('license_company_id', $licenseCompany->id)
             ->firstOrFail();
 
         $newStatus = $feature->status === 'active' ? 'suspended' : 'active';
         $feature->update(['status' => $newStatus]);
 
-        return back()->with('success', 'Feature '.$newStatus.'.');
+        $name = $this->flkName($licenseApp->app_code, $feature->feature_key);
+
+        return back()->with('success', $newStatus === 'active'
+            ? 'FLK "'.$name.'" aktif di lisensi ini.'
+            : 'FLK "'.$name.'" nonaktif di lisensi ini. Menu terkunci lagi di client pada heartbeat berikutnya.');
+    }
+
+    /**
+     * The menu name an admin knows an FLK by, instead of its internal feature key.
+     */
+    protected function flkName(string $appCode, string $featureKey): string
+    {
+        return MasterAppFeature::where('app_code', $appCode)->where('feature_key', $featureKey)->value('name') ?? $featureKey;
     }
 
     /**

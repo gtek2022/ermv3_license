@@ -10,7 +10,7 @@
                 <tr><td style="padding:.2rem 0;color:#64748b;width:30%;">Menu</td><td><strong>{{ $flk['menu'] }}</strong>@if(($flk['menus'] ?? $flk['menu']) !== $flk['menu'])<br><small style="color:#64748b;">{{ $flk['menus'] }}</small>@endif</td></tr>
                 <tr><td style="padding:.2rem 0;color:#64748b;">Aplikasi</td><td>{{ $flk['app'] }}</td></tr>
                 @if(! empty($flk['customer']))
-                    <tr><td style="padding:.2rem 0;color:#64748b;">Customer</td><td>{{ $flk['customer'] }}</td></tr>
+                    <tr><td style="padding:.2rem 0;color:#64748b;">Customer</td><td>{{ $flk['customer'] }} <span class="badge badge-success" style="font-size:.65rem;">✓ FLK aktif di lisensi ini</span></td></tr>
                 @endif
                 <tr><td style="padding:.2rem 0;color:#64748b;">Masa berlaku</td><td>{{ $flk['term'] }}</td></tr>
             </table>
