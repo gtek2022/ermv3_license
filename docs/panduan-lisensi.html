@@ -318,6 +318,18 @@
       <div class="sidebar-sub">Gemilang Inti Teknologi</div>
     </div>
     <nav>
+      <a class="section-title">🆕 Lisensi v2 (license-client)</a>
+      <a href="#v2-ringkas">1. Yang Baru di v2</a>
+      <a href="#v2-pasang">2. Pasang Package</a>
+      <a href="#v2-cron">3. Pasang Cron Heartbeat</a>
+      <a href="#v2-aktivasi-web">4. Aktivasi Lewat Web</a>
+      <a href="#v2-aktivasi-ssh">5. Aktivasi Lewat SSH</a>
+      <a href="#v2-pointing">6. Setelah Domain Diarahkan</a>
+      <a href="#v2-status">7. Warning &amp; Nonaktif</a>
+      <a href="#v2-kunci-menu">8. Mengunci Menu (FLK)</a>
+      <a href="#v2-input-flk">9. Memasukkan FLK</a>
+      <a href="#v2-alert">10. Membaca Alert</a>
+      <a href="#v2-contoh">11. Contoh erm.abm-investama.com</a>
       <a class="section-title">📚 Mulai Cepat</a>
       <a href="#overview">1. Apa Itu Sistem Lisensi?</a>
       <a href="#arsitektur">2. Arsitektur &amp; Diagram</a>
@@ -366,6 +378,108 @@
 
     <h1>Panduan Lisensi Platform ERM</h1>
     <p class="lead">Sistem lisensi terpusat untuk produk Gemilang Inti Teknologi — komprehensif untuk admin, user aplikasi, dan developer.</p>
+    <!-- ============================================================ -->
+    <!-- LISENSI V2 (gemilang/license-client)                          -->
+    <!-- ============================================================ -->
+    <style>.shot{max-width:100%;border:1px solid #e2e8f0;border-radius:10px;box-shadow:0 6px 20px rgba(15,23,42,.08);margin:.75rem 0 1.25rem}</style>
+    <h2 id="v2-ringkas"><span class="badge badge-shared">V2</span> 1. Yang Baru di Lisensi v2</h2>
+    <p>Mulai Desember 2026 aplikasi client memakai package <code>gemilang/license-client</code>. Semua aturan diatur dari Gemilang, tidak ada lagi feature key atau gembok yang ditulis di kode aplikasi.</p>
+    <ul>
+      <li><strong>Satu token bertanda tangan</strong> dari Gemilang menentukan aplikasi boleh jalan, menu mana yang terkunci, dan kapan warning/nonaktif.</li>
+      <li><strong>Aktivasi tanpa menunggu domain pointing.</strong> Lisensi diikat ke server (fingerprint), domain hanya dicatat.</li>
+      <li><strong>Kunci menu per route group</strong> dari halaman <em>Apps → Routes</em>. Menu bergembok + modal FLK muncul otomatis di sidebar, URL langsung ditolak.</li>
+      <li><strong>Alur status:</strong> Normal → Warning (banner + hitung mundur) → Nonaktif.</li>
+      <li><strong>Alert ke Gemilang</strong> kalau cron tidak dipasang, heartbeat gagal, atau aplikasi jalan tanpa lisensi (lengkap dengan IP publik dan domain).</li>
+    </ul>
+    <div class="callout callout-warning"><div class="callout-title">Client versi lama (v1)</div>
+      Aplikasi yang belum memakai package ditolak heartbeat-nya (<code>426 CLIENT_OUTDATED</code>) bila mode "wajib upgrade" aktif. Aplikasi itu menampilkan warning bawaannya selama <em>Warning Days</em>, lalu terkunci. Mode diatur global (<code>licensing.legacy_client_action</code>) atau per lisensi di form Policy.</div>
+
+    <h2 id="v2-pasang"><span class="badge badge-dev">V2</span> 2. Pasang Package di Aplikasi</h2>
+    <ol class="steps">
+      <li>Tambahkan repository dan package di <code>composer.json</code>:
+        <div class="diagram">"repositories": [{"type": "vcs", "url": "git@github.com:gtek2022/license-client.git", "no-api": true}],
+"config": {"preferred-install": {"gemilang/*": "source", "*": "dist"}}
+
+composer require gemilang/license-client:^2.0</div></li>
+      <li>Daftarkan service provider secara eksplisit (Laravel 11+: <code>bootstrap/providers.php</code>, Laravel lama: <code>config/app.php</code>):
+        <div class="diagram">Gemilang\LicenseClient\LicenseClientServiceProvider::class</div></li>
+      <li>Pasang middleware <code>Gemilang\LicenseClient\Http\Middleware\EnforceLicense</code> di grup <code>web</code> dan <code>api</code>, di urutan yang sama dengan middleware lisensi lama.</li>
+      <li>Isi <code>LICENSING_APP_CODE</code> di <code>.env</code> sesuai kode app di Gemilang (contoh <code>ermv3</code>, <code>pds</code>).</li>
+      <li>Server deploy butuh akses baca ke repo <code>license-client</code>: buat deploy key read-only di server, daftarkan di GitHub, lalu
+        <div class="diagram">Host github-license-client → HostName github.com, IdentityFile ~/.ssh/license_client_deploy
+git config --global url."git@github-license-client:gtek2022/license-client".insteadOf "git@github.com:gtek2022/license-client"</div></li>
+    </ol>
+    <div class="callout callout-info"><div class="callout-title">open_basedir</div>Kalau PHP web dibatasi <code>open_basedir</code>, package memakai machine id yang dicatat oleh proses CLI, sehingga fingerprint web dan CLI tetap sama. Jalankan <code>php artisan license:install</code> (CLI) sekali sebelum aplikasi dibuka.</div>
+
+    <h2 id="v2-cron"><span class="badge badge-dev">V2</span> 3. Pasang Cron Heartbeat (Wajib)</h2>
+    <p>Package menjadwalkan <code>license:heartbeat</code> tiap menit lewat scheduler Laravel. Yang perlu dipasang di server hanya scheduler-nya:</p>
+    <div class="diagram">* * * * * cd /www/wwwroot/&lt;site&gt; &amp;&amp; php artisan schedule:run &gt;&gt; /dev/null 2&gt;&amp;1
+# atau service systemd: php artisan schedule:work</div>
+    <p>Di aaPanel: <strong>Cron → Add task → Shell script</strong>, periode <em>N minutes = 1</em>, isi perintah di atas. Cek dengan <code>php artisan license:status</code> (baris "Tick scheduler").</p>
+    <div class="callout callout-danger"><div class="callout-title">Kalau cron tidak dipasang</div>Gemilang menerima alert <code>CRON_NOT_INSTALLED</code> / <code>CRON_STOPPED</code> beserta IP dan domain server. Token tidak diperbarui, sehingga aplikasi masuk Warning setelah <em>interval × tolerance</em> lalu nonaktif setelah <em>Warning Days</em>.</div>
+
+    <h2 id="v2-aktivasi-web"><span class="badge badge-shared">V2</span> 4. Aktivasi Lewat Web (Sebelum Domain Pointing)</h2>
+    <ol class="steps">
+      <li>Di laptop admin tambahkan baris di file <code>hosts</code> (<code>C:\Windows\System32\drivers\etc\hosts</code>): <code>IP-server domain-final</code>, contoh <code>10.44.145.29 erm.abm-investama.com</code>. Bisa juga langsung membuka <code>http://IP-server</code>.</li>
+      <li>Buka <code>/license-client/install</code>. Isi <strong>License Key</strong> dan <strong>Domain aplikasi</strong> (domain final, walaupun DNS belum diarahkan).</li>
+      <li>Klik <strong>Aktivasi</strong>. Aplikasi langsung bisa dipakai.</li>
+    </ol>
+    <img class="shot" src="/guide/img/v2-client-install.png" alt="Halaman aktivasi lisensi">
+    <img class="shot" src="/guide/img/v2-client-status.png" alt="Halaman status lisensi">
+
+    <h2 id="v2-aktivasi-ssh"><span class="badge badge-dev">V2</span> 5. Aktivasi Lewat SSH</h2>
+    <p>Untuk server yang belum bisa dibuka dari browser. Syaratnya server bisa mengakses <code>https://license.gemilangteknologi.com</code>.</p>
+    <div class="diagram">php artisan license:activate LIC-XXXX-XXXX-XXXX-XXXX --domain=erp.pelanggan.com
+php artisan license:status</div>
+    <p>Untuk aplikasi yang sebelumnya memakai kode lisensi lama, cukup <code>php artisan license:install --domain=...</code>: license key dan installation uuid lama diambil otomatis, sehingga slot dan FLK yang sudah aktif tetap terpakai.</p>
+
+    <h2 id="v2-pointing"><span class="badge badge-admin">V2</span> 6. Setelah Domain Diarahkan</h2>
+    <p>Tidak ada yang perlu dilakukan di sisi lisensi. Heartbeat berikutnya mencatat domain yang dipakai. Di Dashboard Gemilang kolom Host menampilkan domain terdaftar, dan "dipakai: …" bila berbeda.</p>
+
+    <h2 id="v2-status"><span class="badge badge-shared">V2</span> 7. Status Warning dan Nonaktif</h2>
+    <ul>
+      <li><strong>Warning</strong>: tidak ada heartbeat sukses selama <em>interval × tolerance</em>, atau lisensi berakhir dalam <em>Warning Days</em>. Banner kuning dengan hitung mundur, aplikasi tetap bisa dipakai.</li>
+      <li><strong>Nonaktif</strong>: Warning berlangsung <em>Warning Days</em>, lisensi disuspend/dibatalkan/habis, atau server dipindah (fingerprint berubah). Semua halaman diarahkan ke <code>/license-client/status</code>.</li>
+      <li>Memulihkan: perbaiki cron/koneksi lalu klik <strong>Heartbeat sekarang</strong>, atau aktivasi ulang dengan key yang valid.</li>
+    </ul>
+    <p>Interval, tolerance, warning days, dan tindakan untuk client v1 diatur per lisensi di halaman lisensi → <strong>Heartbeat Policy Override</strong>:</p>
+    <img class="shot" src="/guide/img/v2-policy.png" alt="Form policy lisensi" style="max-width:520px">
+
+    <h2 id="v2-kunci-menu"><span class="badge badge-admin">V2</span> 8. Mengunci Menu dengan FLK</h2>
+    <ol class="steps">
+      <li>Buka <strong>Apps → [aplikasi] → 🔒 Routes</strong>. Daftar route dikirim otomatis oleh aplikasi saat heartbeat.</li>
+      <li>Cari grup (contoh <code>early-warning</code>), isi feature key + nama menu, klik <strong>🔒 Lisensikan</strong>. FLK dibuat otomatis (lihat/ambil di halaman app).</li>
+      <li>Route yang harus tetap terbuka di dalam grup: buka grupnya lalu klik <strong>Tandai Bebas</strong>.</li>
+      <li>Aturan berlaku di aplikasi pada heartbeat berikutnya (paling lama 1 interval). Mengganti nama route di aplikasi tidak membuka kunci, karena route juga dicocokkan dari URI dan controller.</li>
+    </ol>
+    <img class="shot" src="/guide/img/v2-routes.png" alt="Halaman routes">
+
+    <h2 id="v2-input-flk"><span class="badge badge-shared">V2</span> 9. Memasukkan FLK di Aplikasi</h2>
+    <p>Menu yang terkunci tampil dengan ikon gembok. Klik menu → modal FLK → masukkan <code>FLK-XXXX-…</code> → <strong>Aktifkan</strong>. Membuka URL menu yang terkunci secara langsung juga menampilkan form yang sama.</p>
+    <img class="shot" src="/guide/img/v2-sidebar-lock.png" alt="Sidebar dengan gembok">
+    <img class="shot" src="/guide/img/v2-flk-modal.png" alt="Modal FLK">
+    <img class="shot" src="/guide/img/v2-locked-url.png" alt="URL terkunci">
+
+    <h2 id="v2-alert"><span class="badge badge-admin">V2</span> 10. Membaca Alert di Dashboard</h2>
+    <p>Dashboard menampilkan kartu status (Aktif, Warning, Nonaktif, Client v1, Cron bermasalah, Diam) yang bisa diklik untuk memfilter tabel, serta panel <strong>Perlu tindakan</strong>. Klik alert untuk melihat detail (IP publik, domain, hostname, APP_URL) lalu <strong>Tandai sudah ditinjau</strong>. Jumlah alert juga tampil di judul tab browser. Panel diperbarui otomatis tiap 30 detik.</p>
+    <img class="shot" src="/guide/img/v2-dashboard.png" alt="Dashboard Gemilang">
+    <img class="shot" src="/guide/img/v2-alert.png" alt="Detail alert">
+    <table>
+      <tr><th>Event</th><th>Arti</th></tr>
+      <tr><td><code>RUNNING_UNLICENSED</code></td><td>Aplikasi dibuka tanpa lisensi valid (sering: salinan aplikasi di server lain)</td></tr>
+      <tr><td><code>CRON_NOT_INSTALLED</code> / <code>CRON_STOPPED</code></td><td>Scheduler belum dipasang / berhenti</td></tr>
+      <tr><td><code>HEARTBEAT_FAILING</code></td><td>Cron jalan tapi heartbeat ke Gemilang gagal (firewall/DNS)</td></tr>
+      <tr><td><code>TOKEN_EXPIRED</code></td><td>Aplikasi sudah nonaktif karena token habis</td></tr>
+      <tr><td><code>FINGERPRINT_CHANGED</code></td><td>Server/APP_KEY/database berubah, perlu aktivasi ulang</td></tr>
+    </table>
+
+    <h2 id="v2-contoh"><span class="badge badge-dev">V2</span> 11. Contoh Nyata: erm.abm-investama.com</h2>
+    <ol class="steps">
+      <li>Site dibuat di aaPanel server orbitdev (10.44.145.29), kode dari <code>gtek2022/ermv3</code>, database PostgreSQL <code>orbitv2</code> baru, data diisi lewat Dev Portal → Migrate v2→v3.</li>
+      <li>Lisensi baru "ERM ABM Production" di bawah PT. ABM Investama, slot 1.</li>
+      <li>Aktivasi dari SSH sebelum DNS diarahkan: <code>php artisan license:install --domain=erm.abm-investama.com</code>.</li>
+      <li>Saat go-live IT client mengarahkan DNS ke 10.44.145.29. Tidak ada langkah lisensi tambahan.</li>
+    </ol>
 
     <!-- ============================================================ -->
     <h2 id="overview">1. Apa Itu Sistem Lisensi?</h2>
