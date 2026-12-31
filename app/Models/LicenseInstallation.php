@@ -15,7 +15,7 @@ class LicenseInstallation extends Model
         'violation_counter', 'first_verified_at', 'last_heartbeat_at',
         'revoked_at', 'revoke_reason', 'meta', 'created_by',
         'client_version', 'client_protocol', 'declared_domain', 'cron_last_tick_at',
-        'last_success_at', 'route_manifest_hash', 'package_hash',
+        'last_success_at', 'route_manifest_hash', 'package_hash', 'menu_manifest_hash',
     ];
 
     protected $casts = [

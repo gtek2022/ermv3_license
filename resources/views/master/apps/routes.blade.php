@@ -33,6 +33,12 @@
     .pill{display:inline-block;padding:.12rem .5rem;border-radius:999px;font-size:.64rem;font-weight:700}
     .pill-lock{background:#fee2e2;color:#991b1b}.pill-free{background:#dcfce7;color:#166534}.pill-open{background:#f1f5f9;color:#475569}.pill-stale{background:#fef3c7;color:#92400e}
     .rt-filter{display:flex;gap:.5rem;margin-bottom:.75rem}
+    .mn-section{background:#1a3a6b;color:#fff;font-size:.64rem;text-transform:uppercase;letter-spacing:.06em;padding:.4rem 1rem;font-weight:700}
+    .mn-row{display:flex;align-items:center;gap:.6rem;padding:.45rem 1rem;border-bottom:1px solid #f1f5f9;font-size:.78rem}
+    .mn-parent{background:#f8fafc}.mn-parent .mn-label{font-weight:700}.mn-child{padding-left:2.25rem}
+    .mn-label{min-width:200px;font-weight:600}
+    .mn-row .rt-actions form{margin:0;display:flex;gap:.3rem;align-items:center}
+    .mn-row .rt-actions input,.mn-row .rt-actions select{padding:.25rem .4rem;font-size:.7rem;border:1px solid #cbd5e1;border-radius:6px}
     .rt-filter input{flex:1;padding:.5rem .7rem;border:1px solid #cbd5e1;border-radius:8px;font-size:.8rem}
 </style>
 
@@ -40,10 +46,82 @@
 @if($errors->any())<div class="alert alert-danger" style="margin-bottom:1rem;">{{ $errors->first() }}</div>@endif
 
 <div class="rt-summary">
-    <div class="rt-stat"><b>{{ $groups->sum(fn ($g) => $g['routes']->count()) }}</b><span>route dilaporkan client</span></div>
+    <div class="rt-stat"><b>{{ $menuCount }}</b><span>menu aplikasi ({{ $groups->sum(fn ($g) => $g['routes']->count()) }} route)</span></div>
     <div class="rt-stat"><b>{{ $groups->count() }}</b><span>grup route</span></div>
     <div class="rt-stat"><b>{{ $lockedGroups }}</b><span>grup dikunci FLK</span></div>
     <div class="rt-stat"><b>{{ $lastManifest ? \Illuminate\Support\Carbon::parse($lastManifest)->diffForHumans() : '—' }}</b><span>daftar route terakhir diterima</span></div>
+</div>
+
+
+<div class="card" style="margin-bottom:1rem;">
+    <div class="card-header">
+        <span class="card-title">Menu aplikasi ({{ $menuCount }})</span>
+        <span style="font-size:.7rem;color:#64748b;">Diambil otomatis dari sidebar aplikasi saat admin membukanya. Kunci menu → gembok + modal FLK di client.</span>
+    </div>
+    <div class="card-body" style="padding:0;">
+        @if($menuCount === 0)
+            <div style="padding:1.25rem;text-align:center;color:#64748b;font-size:.8rem;">
+                Belum ada menu yang dilaporkan. Login ke aplikasi client (yang memakai <code>gemilang/license-client</code> ≥ 2.1), buka halaman mana pun, lalu tunggu heartbeat berikutnya
+                (atau jalankan <code>php artisan license:heartbeat --force</code>).
+            </div>
+        @endif
+        @foreach($menuTree as $section => $parents)
+            <div class="mn-section">{{ $section }}</div>
+            @foreach($parents as $parent => $items)
+                @php
+                    $ids = $items->map(fn ($i) => $i['menu']->id)->all();
+                    $lockedItems = $items->filter(fn ($i) => $i['rule'] && $i['rule']->action === 'require');
+                    $allLocked = $lockedItems->count() === $items->count();
+                @endphp
+                @if($parent !== '')
+                <div class="mn-row mn-parent">
+                    <span class="mn-label">{{ $parent }}</span>
+                    <span class="rt-count">{{ $items->count() }} submenu</span>
+                    @if($allLocked)<span class="pill pill-lock">🔒 semua submenu</span>@elseif($lockedItems->isNotEmpty())<span class="pill pill-lock">🔒 {{ $lockedItems->count() }} submenu</span>@endif
+                    <span class="rt-actions">
+                        @if(! $allLocked)
+                        <form method="POST" action="{{ route('master.apps.routes.menus.lock', $hash) }}">
+                            @csrf @foreach($ids as $id)<input type="hidden" name="menu_ids[]" value="{{ $id }}">@endforeach
+                            <input name="feature_name" value="{{ $parent }}" style="width:140px" title="Nama menu di modal FLK">
+                            <select name="feature_id" style="max-width:150px"><option value="">FLK baru</option>@foreach($features as $f)<option value="{{ $f->id }}">Pakai FLK: {{ $f->name }}</option>@endforeach</select>
+                            <button class="btn btn-primary btn-sm" type="submit">🔒 Kunci menu ini</button>
+                        </form>
+                        @endif
+                        @if($lockedItems->isNotEmpty())
+                        <form method="POST" action="{{ route('master.apps.routes.menus.unlock', $hash) }}">
+                            @csrf @foreach($ids as $id)<input type="hidden" name="menu_ids[]" value="{{ $id }}">@endforeach
+                            <button class="btn btn-secondary btn-sm" type="submit">Buka kunci</button>
+                        </form>
+                        @endif
+                    </span>
+                </div>
+                @endif
+                @foreach($items as $row)
+                    @php $menu = $row['menu']; $rule = $row['rule']; $locked = $rule && $rule->action === 'require'; @endphp
+                    <div class="mn-row {{ $parent !== '' ? 'mn-child' : '' }}">
+                        <span class="mn-label">{{ $menu->label }}</span>
+                        <code class="rt-muted" style="font-size:.64rem" title="{{ $menu->controller }}">{{ $menu->path }} · {{ $menu->route_name ?? 'uri:'.$menu->uri }}</code>
+                        @if($locked)<span class="pill pill-lock">🔒 {{ $rule->feature?->name }}</span>@elseif($rule)<span class="pill pill-free">Bebas</span>@else<span class="pill pill-open">Gratis</span>@endif
+                        <span class="rt-actions">
+                            @if($locked)
+                                <form method="POST" action="{{ route('master.apps.routes.menus.unlock', $hash) }}">
+                                    @csrf <input type="hidden" name="menu_ids[]" value="{{ $menu->id }}">
+                                    <button class="btn btn-secondary btn-sm" type="submit" title="Hapus aturan {{ $rule->pattern }}">Buka kunci</button>
+                                </form>
+                            @else
+                                <form method="POST" action="{{ route('master.apps.routes.menus.lock', $hash) }}">
+                                    @csrf <input type="hidden" name="menu_ids[]" value="{{ $menu->id }}">
+                                    <input name="feature_name" value="{{ $menu->label }}" style="width:140px" title="Nama menu di modal FLK">
+                                    <select name="feature_id" style="max-width:150px"><option value="">FLK baru</option>@foreach($features as $f)<option value="{{ $f->id }}">Pakai FLK: {{ $f->name }}</option>@endforeach</select>
+                                    <button class="btn btn-primary btn-sm" type="submit" title="Mengunci {{ $menu->lockPattern() }}">🔒 Kunci</button>
+                                </form>
+                            @endif
+                        </span>
+                    </div>
+                @endforeach
+            @endforeach
+        @endforeach
+    </div>
 </div>
 
 @if($groups->isEmpty())
@@ -118,6 +196,9 @@
 </div>
 @endif
 
+<details class="card" style="padding:.75rem 1rem;margin-bottom:1rem;">
+<summary style="cursor:pointer;font-weight:700;font-size:.82rem;">Lanjutan: semua route per grup ({{ $groups->count() }} grup) — untuk route yang tidak ada di menu (API, export, dll)</summary>
+<div style="margin-top:.75rem">
 <div class="rt-filter"><input type="search" id="rt-search" placeholder="Cari grup atau route... (contoh: kpi, early-warning)"></div>
 
 
@@ -188,6 +269,9 @@
         </table>
     </details>
 @endforeach
+
+</div>
+</details>
 
 <script>
 document.addEventListener('click', function (e) {

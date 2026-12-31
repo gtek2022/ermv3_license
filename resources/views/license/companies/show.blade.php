@@ -389,6 +389,8 @@ document.addEventListener('DOMContentLoaded', function() {
             // route groups, not a key the app code checks.
             $routeRules = \App\Models\MasterAppFeatureRoute::where('app_code', $la->app_code)->where('action', 'require')
                 ->get()->groupBy('master_app_feature_id');
+            $appMenus = \App\Models\MasterAppMenu::where('app_code', $la->app_code)->orderBy('sort_order')->get();
+            $routeRuleService = app(\App\Services\Licensing\RouteRuleService::class);
         @endphp
         <div style="border-bottom:1px solid #f1f5f9;padding:1rem 1.25rem;">
 
@@ -488,11 +490,18 @@ document.addEventListener('DOMContentLoaded', function() {
                             <td>
                                 <div style="font-weight:600;">{{ $feat->name }}</div>
                                 @php $featRoutes = $routeRules->get($feat->id, collect()); @endphp
+                                @php
+                                    $featMenus = $appMenus->filter(fn ($menu) => $featRoutes->contains(fn ($fr) => $routeRuleService->matches($fr, $menu->asRoute())));
+                                @endphp
                                 @if($featRoutes->isNotEmpty())
                                     <div style="display:flex;flex-wrap:wrap;gap:.2rem;margin-top:.2rem;">
-                                        @foreach($featRoutes as $fr)
-                                            <code style="font-size:.6rem;background:#e0ecff;color:#1e40af;border-radius:3px;padding:.02rem .3rem;" title="{{ count($fr->identities['names'] ?? []) }} route">🔒 {{ $fr->pattern }}</code>
-                                        @endforeach
+                                        @forelse($featMenus as $menu)
+                                            <span style="font-size:.62rem;background:#e0ecff;color:#1e40af;border-radius:3px;padding:.05rem .35rem;" title="{{ $menu->path }}">🔒 {{ $menu->parent ? $menu->parent.' › ' : '' }}{{ $menu->label }}</span>
+                                        @empty
+                                            @foreach($featRoutes as $fr)
+                                                <code style="font-size:.6rem;background:#e0ecff;color:#1e40af;border-radius:3px;padding:.02rem .3rem;" title="Menu belum dilaporkan client">🔒 {{ $fr->pattern }}</code>
+                                            @endforeach
+                                        @endforelse
                                     </div>
                                 @elseif($feat->requires_license)
                                     <div style="font-size:.62rem;color:#b45309;margin-top:.2rem;">

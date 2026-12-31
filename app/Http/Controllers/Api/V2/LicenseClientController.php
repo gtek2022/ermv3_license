@@ -105,6 +105,7 @@ class LicenseClientController extends Controller
             'tick_at' => 'nullable|date',
             'route_manifest_hash' => 'required|string|max:64',
             'routes' => 'nullable|array|max:5000',
+            'menus' => 'nullable|array|max:500',
             'metadata' => 'nullable|array',
         ]);
 
@@ -127,6 +128,9 @@ class LicenseClientController extends Controller
         }
         if (! empty($data['routes'])) {
             $this->routes->storeManifest($data['app_code'], $data['routes']);
+        }
+        if (! empty($data['menus'])) {
+            $this->routes->storeMenus($data['app_code'], $data['menus']);
         }
 
         $this->licensing->heartbeat($usage);

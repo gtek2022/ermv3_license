@@ -4,6 +4,7 @@ namespace App\Services\Licensing;
 
 use App\Models\MasterAppFeature;
 use App\Models\MasterAppFeatureRoute;
+use App\Models\MasterAppMenu;
 use App\Models\MasterAppRoute;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
@@ -63,6 +64,50 @@ class RouteRuleService
         }
 
         return ['added' => $added, 'stale' => $stale];
+    }
+
+    /**
+     * Store the sidebar menus a client reported. Merged by path: menus are filtered per user, so a
+     * report never removes entries another user's report added.
+     *
+     * @param  list<array{label?: string, path?: string, parent?: string|null, section?: string|null, route_name?: string|null, uri?: string|null, controller?: string|null, order?: int}>  $menus
+     */
+    public function storeMenus(string $appCode, array $menus): int
+    {
+        $count = 0;
+        foreach (array_slice($menus, 0, 500) as $menu) {
+            if (! is_array($menu) || empty($menu['path']) || empty($menu['label'])) {
+                continue;
+            }
+            MasterAppMenu::updateOrCreate(
+                ['app_code' => $appCode, 'path' => Str::limit((string) $menu['path'], 250, '')],
+                [
+                    'label' => Str::limit((string) $menu['label'], 145, ''),
+                    'parent' => isset($menu['parent']) ? Str::limit((string) $menu['parent'], 145, '') : null,
+                    'section' => isset($menu['section']) ? Str::limit((string) $menu['section'], 145, '') : null,
+                    'route_name' => isset($menu['route_name']) ? Str::limit((string) $menu['route_name'], 250, '') : null,
+                    'uri' => isset($menu['uri']) ? Str::limit((string) $menu['uri'], 250, '') : null,
+                    'controller' => isset($menu['controller']) ? Str::limit((string) $menu['controller'], 250, '') : null,
+                    'sort_order' => (int) ($menu['order'] ?? 0),
+                    'last_seen_at' => now(),
+                ]
+            );
+            $count++;
+        }
+
+        return $count;
+    }
+
+    /**
+     * The lock rule that applies to a menu, if any (most specific first, like the client).
+     */
+    public function ruleForMenu(MasterAppMenu $menu, Collection $rules): ?MasterAppFeatureRoute
+    {
+        $route = $menu->asRoute();
+
+        return $rules->filter(fn (MasterAppFeatureRoute $r) => $this->matches($r, $route))
+            ->sortByDesc(fn (MasterAppFeatureRoute $r) => $this->specificity($r->pattern))
+            ->first();
     }
 
     /**

@@ -62,6 +62,8 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/{hash}/routes', [AppRouteController::class, 'index'])->name('routes.index');
         Route::post('/{hash}/routes/lock', [AppRouteController::class, 'lock'])->name('routes.lock');
         Route::post('/{hash}/routes/allow', [AppRouteController::class, 'allow'])->name('routes.allow');
+        Route::post('/{hash}/routes/menus/lock', [AppRouteController::class, 'lockMenus'])->name('routes.menus.lock');
+        Route::post('/{hash}/routes/menus/unlock', [AppRouteController::class, 'unlockMenus'])->name('routes.menus.unlock');
         Route::post('/{hash}/routes/remove', [AppRouteController::class, 'remove'])->name('routes.remove');
         // Wildcard show LAST
         Route::get('/{hash}', [AppController::class, 'show'])->name('show');

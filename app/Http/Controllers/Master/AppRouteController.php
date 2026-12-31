@@ -9,6 +9,7 @@ use App\Models\LicenseLogsAudit;
 use App\Models\MasterApp;
 use App\Models\MasterAppFeature;
 use App\Models\MasterAppFeatureRoute;
+use App\Models\MasterAppMenu;
 use App\Models\MasterAppRoute;
 use App\Services\Licensing\RouteRuleService;
 use Illuminate\Http\RedirectResponse;
@@ -52,11 +53,19 @@ class AppRouteController extends Controller
 
         $lastManifest = LicenseInstallation::where('app_code', $app->code)->whereNotNull('route_manifest_hash')->max('last_success_at');
 
+        // Sidebar menus as the client app shows them: section → parent → items, each with its lock.
+        $menus = MasterAppMenu::where('app_code', $app->code)->orderBy('sort_order')->get()
+            ->map(fn ($menu) => ['menu' => $menu, 'rule' => $this->rules->ruleForMenu($menu, $rules)]);
+        $menuTree = $menus->groupBy(fn ($m) => $m['menu']->section ?: '—')
+            ->map(fn ($items) => $items->groupBy(fn ($m) => $m['menu']->parent ?: ''));
+
         return view('master.apps.routes', [
             'app' => $app,
             'groups' => $groups,
             'rules' => $rules,
             'orphans' => $this->rules->orphanedRules($app->code),
+            'menuTree' => $menuTree,
+            'menuCount' => $menus->count(),
             'lastManifest' => $lastManifest,
             'features' => MasterAppFeature::where('app_code', $app->code)->where('requires_license', true)->orderBy('name')->get(),
             'liveActivations' => LicenseFeatureActivation::where('app_code', $app->code)->live()
@@ -90,6 +99,57 @@ class AppRouteController extends Controller
 
         return back()->with('success', 'Menu "'.$featureName.'" ('.$data['pattern'].') dikunci.'
             .($flk ? ' FLK: '.$flk.'.' : '').' Client menerapkannya di heartbeat berikutnya.');
+    }
+
+    /**
+     * Lock one or more menus (a whole parent menu, or a single item) under one FLK.
+     */
+    public function lockMenus(Request $request, string $hash): RedirectResponse
+    {
+        $app = $this->findOrFail($hash);
+        $data = $request->validate([
+            'menu_ids' => 'required|array|min:1',
+            'menu_ids.*' => 'integer',
+            'feature_name' => 'required|string|max:255',
+            'feature_id' => 'nullable|integer',
+        ]);
+        $menus = MasterAppMenu::where('app_code', $app->code)->whereIn('id', $data['menu_ids'])->get();
+        abort_if($menus->isEmpty(), 404);
+
+        $existing = ! empty($data['feature_id'])
+            ? MasterAppFeature::where('app_code', $app->code)->where('requires_license', true)->find($data['feature_id'])
+            : null;
+        $patterns = $menus->map->lockPattern()->unique()->values();
+        $featureKey = $existing?->feature_key ?? self::keyForPattern($app->code, $patterns->first());
+        $featureName = $existing?->name ?? $data['feature_name'];
+
+        foreach ($patterns as $pattern) {
+            $this->rules->lock($app->code, $pattern, $featureKey, $featureName, auth()->id());
+        }
+        LicenseLogsAudit::record('menu_locked', 'master_app', $app->id, ['new' => ['menus' => $menus->pluck('label')->all(), 'patterns' => $patterns->all(), 'feature_key' => $featureKey]]);
+
+        $flk = MasterAppFeature::where('app_code', $app->code)->where('feature_key', $featureKey)->first()?->retrieveFeatureLicenseKey();
+
+        return back()->with('success', 'Menu "'.$featureName.'" dikunci ('.$patterns->implode(', ').').'
+            .($flk ? ' FLK: '.$flk.'.' : '').' Client menerapkannya di heartbeat berikutnya.');
+    }
+
+    /**
+     * Unlock menus: remove the lock rules behind them.
+     */
+    public function unlockMenus(Request $request, string $hash): RedirectResponse
+    {
+        $app = $this->findOrFail($hash);
+        $data = $request->validate(['menu_ids' => 'required|array|min:1', 'menu_ids.*' => 'integer']);
+        $rules = MasterAppFeatureRoute::where('app_code', $app->code)->where('action', MasterAppFeatureRoute::ACTION_REQUIRE)->get();
+        $removed = MasterAppMenu::where('app_code', $app->code)->whereIn('id', $data['menu_ids'])->get()
+            ->map(fn ($menu) => $this->rules->ruleForMenu($menu, $rules))->filter()->unique('id');
+        foreach ($removed as $rule) {
+            $this->rules->remove($app->code, $rule->pattern);
+        }
+        LicenseLogsAudit::record('menu_unlocked', 'master_app', $app->id, ['old' => ['patterns' => $removed->pluck('pattern')->all()]]);
+
+        return back()->with('success', 'Kunci dibuka: '.($removed->pluck('pattern')->implode(', ') ?: 'tidak ada aturan').'.');
     }
 
     public function allow(Request $request, string $hash): RedirectResponse
