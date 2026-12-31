@@ -14,14 +14,19 @@ class LicenseInstallation extends Model
         'domain', 'ip_address', 'app_version', 'status',
         'violation_counter', 'first_verified_at', 'last_heartbeat_at',
         'revoked_at', 'revoke_reason', 'meta', 'created_by',
+        'client_version', 'client_protocol', 'declared_domain', 'cron_last_tick_at',
+        'last_success_at', 'route_manifest_hash', 'package_hash',
     ];
 
     protected $casts = [
         'first_verified_at' => 'datetime',
         'last_heartbeat_at' => 'datetime',
-        'revoked_at'        => 'datetime',
+        'revoked_at' => 'datetime',
+        'cron_last_tick_at' => 'datetime',
+        'last_success_at' => 'datetime',
+        'client_protocol' => 'integer',
         'violation_counter' => 'integer',
-        'meta'              => 'array',
+        'meta' => 'array',
     ];
 
     public function licenseCompany()

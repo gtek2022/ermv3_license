@@ -1,5 +1,10 @@
 <?php
 
+use App\Http\Middleware\AttachHeartbeatPolicy;
+use App\Http\Middleware\LegacyClientGate;
+use App\Http\Middleware\RecordSuspiciousLicensingEvent;
+use App\Models\LicenseNonce;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -21,18 +26,19 @@ return Application::configure(basePath: dirname(__DIR__))
         // route belongs to the package - see the class docblock. It is additive
         // and self-silencing, so it cannot turn a good heartbeat into a bad one.
         $middleware->api(append: [
-            \App\Http\Middleware\RecordSuspiciousLicensingEvent::class,
-            \App\Http\Middleware\AttachHeartbeatPolicy::class,
+            RecordSuspiciousLicensingEvent::class,
+            AttachHeartbeatPolicy::class,
+            LegacyClientGate::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         //
     })
-    ->withSchedule(function (\Illuminate\Console\Scheduling\Schedule $schedule): void {
+    ->withSchedule(function (Schedule $schedule): void {
         // Tick file every minute → admin UI confirms cron is alive
         $schedule->command('cron:tick')->everyMinute()->withoutOverlapping();
         // Purge expired nonces every 10 minutes
-        $schedule->call(fn () => \App\Models\LicenseNonce::purgeExpired())->everyTenMinutes();
+        $schedule->call(fn () => LicenseNonce::purgeExpired())->everyTenMinutes();
         // Sync public key to master_configs daily (after key rotation)
         $schedule->command('license:sync-public-key')->daily();
         // Mark feature activations whose validity period has ended. Housekeeping only - clients lock
