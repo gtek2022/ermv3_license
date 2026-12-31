@@ -67,6 +67,11 @@ class InstallationOverview
                     'last_success' => ($i->last_success_at ?? $i->last_heartbeat_at)?->toIso8601String(),
                     'next_expected' => $next?->toIso8601String(),
                     'silent' => $i->last_heartbeat_at === null || $i->last_heartbeat_at->lt(now()->subSeconds((int) max(120, $interval * 1.5))),
+                    'can_push' => $i->client_protocol === LicenseTokenIssuer::PROTOCOL && HeartbeatPusher::urlOf($i) !== null
+                        && ! in_array($i->status, ['revoked', 'blacklisted'], true),
+                    'push' => ((array) ($i->meta ?? []))['push'] ?? null,
+                    'tolerance' => $policy['heartbeat_tolerance'],
+                    'warning_days' => $policy['warning_days'],
                 ];
             });
     }
@@ -87,6 +92,8 @@ class InstallationOverview
             'legacy' => $active->where('version', 'legacy')->count(),
             'cron' => $active->whereIn('cron', ['never', 'stopped'])->count(),
             'alerts' => LicenseLogsSuspicious::where('is_reviewed', false)->count(),
+            'total' => $active->count(),
+            'pushable' => $active->where('can_push', true)->count(),
         ];
     }
 

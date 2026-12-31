@@ -2,20 +2,32 @@
 
 namespace App\Providers;
 
+use App\Listeners\SyncUsageToInstallation;
+use App\Services\Licensing\HeartbeatPusher;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
+use LucaLongo\Licensing\Events\UsageRegistered;
+use LucaLongo\Licensing\Events\UsageRevoked;
+use LucaLongo\Licensing\Models\LicenseUsage;
+use Vinkla\Hashids\Facades\Hashids;
 
 class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        //
+        $this->app->singleton(HeartbeatPusher::class);
     }
 
     public function boot(): void
     {
+        // Admin changes that end up in the licence token are pushed to clients right away.
+        HeartbeatPusher::watch();
+
         // Default API throttle used by the licensing routes group.
         RateLimiter::for('api', function (Request $request) {
             return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
@@ -35,28 +47,28 @@ class AppServiceProvider extends ServiceProvider
         )->by($r->ip()));
 
         // Share Hashids helper to all views so blade can call Hashids::encode()
-        \Illuminate\Support\Facades\View::share('Hashids', app(\Vinkla\Hashids\Facades\Hashids::class));
+        View::share('Hashids', app(Hashids::class));
 
         // ── Bridge package licensing events → our LicenseInstallation table ──
-        \Illuminate\Support\Facades\Event::listen(
-            \LucaLongo\Licensing\Events\UsageRegistered::class,
-            [\App\Listeners\SyncUsageToInstallation::class, 'handleRegistered']
+        Event::listen(
+            UsageRegistered::class,
+            [SyncUsageToInstallation::class, 'handleRegistered']
         );
-        \Illuminate\Support\Facades\Event::listen(
-            \LucaLongo\Licensing\Events\UsageRevoked::class,
-            [\App\Listeners\SyncUsageToInstallation::class, 'handleRevoked']
+        Event::listen(
+            UsageRevoked::class,
+            [SyncUsageToInstallation::class, 'handleRevoked']
         );
 
         // The package does NOT fire a dedicated heartbeat event — it only calls
         // $usage->update(['last_seen_at' => now()]). We listen to Eloquent's
         // "updated" hook on LicenseUsage so the same listener can mirror it
         // onto our LicenseInstallation row + heartbeat log table.
-        \LucaLongo\Licensing\Models\LicenseUsage::updated(function ($usage) {
+        LicenseUsage::updated(function ($usage) {
             try {
-                app(\App\Listeners\SyncUsageToInstallation::class)->handleHeartbeat($usage);
+                app(SyncUsageToInstallation::class)->handleHeartbeat($usage);
             } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::warning(
-                    '[SyncUsageToInstallation] Heartbeat sync failed: ' . $e->getMessage()
+                Log::warning(
+                    '[SyncUsageToInstallation] Heartbeat sync failed: '.$e->getMessage()
                 );
             }
         });

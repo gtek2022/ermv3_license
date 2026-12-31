@@ -69,7 +69,7 @@
             <div class="mn-section">{{ $section }}</div>
             @foreach($parents as $parent => $items)
                 @php
-                    $ids = $items->map(fn ($i) => $i['menu']->id)->all();
+                    $ids = $items->reject(fn ($i) => $i['menu']->isHome())->map(fn ($i) => $i['menu']->id)->values()->all();
                     $lockedItems = $items->filter(fn ($i) => $i['rule'] && $i['rule']->action === 'require');
                     $allLocked = $lockedItems->count() === $items->count();
                 @endphp
@@ -79,7 +79,7 @@
                     <span class="rt-count">{{ $items->count() }} submenu</span>
                     @if($allLocked)<span class="pill pill-lock">🔒 semua submenu</span>@elseif($lockedItems->isNotEmpty())<span class="pill pill-lock">🔒 {{ $lockedItems->count() }} submenu</span>@endif
                     <span class="rt-actions">
-                        @if(! $allLocked)
+                        @if(! $allLocked && $ids)
                         <form method="POST" action="{{ route('master.apps.routes.menus.lock', $hash) }}">
                             @csrf @foreach($ids as $id)<input type="hidden" name="menu_ids[]" value="{{ $id }}">@endforeach
                             <input name="feature_name" value="{{ $parent }}" style="width:140px" title="Nama menu di modal FLK">
@@ -101,9 +101,11 @@
                     <div class="mn-row {{ $parent !== '' ? 'mn-child' : '' }}">
                         <span class="mn-label">{{ $menu->label }}</span>
                         <code class="rt-muted" style="font-size:.64rem" title="{{ $menu->controller }}">{{ $menu->path }} · {{ $menu->route_name ?? 'uri:'.$menu->uri }}</code>
-                        @if($locked)<span class="pill pill-lock">🔒 {{ $rule->feature?->name }}</span>@elseif($rule)<span class="pill pill-free">Bebas</span>@else<span class="pill pill-open">Gratis</span>@endif
+                        @if($menu->isHome())<span class="pill pill-free" title="Dipakai setiap aplikasi untuk redirect setelah login">🏠 Home · selalu terbuka</span>@elseif($locked)<span class="pill pill-lock">🔒 {{ $rule->feature?->name }}</span>@elseif($rule)<span class="pill pill-free">Bebas</span>@else<span class="pill pill-open">Gratis</span>@endif
                         <span class="rt-actions">
-                            @if($locked)
+                            @if($menu->isHome())
+                                <span class="rt-muted" style="font-size:.64rem">Tidak bisa dikunci</span>
+                            @elseif($locked)
                                 <form method="POST" action="{{ route('master.apps.routes.menus.unlock', $hash) }}">
                                     @csrf <input type="hidden" name="menu_ids[]" value="{{ $menu->id }}">
                                     <button class="btn btn-secondary btn-sm" type="submit" title="Hapus aturan {{ $rule->pattern }}">Buka kunci</button>

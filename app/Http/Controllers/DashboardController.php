@@ -4,12 +4,16 @@ namespace App\Http\Controllers;
 
 use App\Models\LicenseCompany;
 use App\Models\LicenseInstallation;
+use App\Models\LicenseLogsAudit;
 use App\Models\LicenseLogsHeartbeat;
 use App\Models\LicenseLogsSuspicious;
 use App\Models\MasterCompany;
 use App\Services\Licensing\HeartbeatPolicyResolver;
+use App\Services\Licensing\HeartbeatPusher;
 use App\Services\Licensing\InstallationOverview;
+use App\Services\Licensing\LicensePolicyResolver;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\View\View;
 
@@ -116,8 +120,8 @@ class DashboardController extends Controller
             'suspiciousEvents',
             'upcomingRenewals',
             'recentActivity',
-            'heartbeatInterval'
-        ), $this->controlCenterData()));
+            'heartbeatInterval',
+        ), ['policy' => app(LicensePolicyResolver::class)->policyFor(null)], $this->controlCenterData()));
     }
 
     /**
@@ -126,6 +130,30 @@ class DashboardController extends Controller
     public function controlCenter(): View
     {
         return view('partials.control-center', $this->controlCenterData());
+    }
+
+    /**
+     * Ask one installation, or every reachable one, to send its heartbeat now.
+     */
+    public function push(Request $request, HeartbeatPusher $pusher): JsonResponse
+    {
+        $data = $request->validate(['installation_id' => 'nullable|integer']);
+        $installations = $pusher->eligible()
+            ->when($data['installation_id'] ?? null, fn ($q, $id) => $q->whereKey($id))
+            ->get();
+        if ($installations->isEmpty()) {
+            return response()->json(['success' => false, 'message' => 'Tidak ada instalasi yang bisa di-push. Client perlu license-client 2.2 dan sudah heartbeat sekali.', 'results' => []], 404);
+        }
+
+        $results = $pusher->push($installations, 'manual · '.auth()->user()?->name);
+        $ok = collect($results)->where('ok', true)->count();
+        LicenseLogsAudit::record('heartbeat_pushed', 'license_installation', $installations->count() === 1 ? $installations->first()->id : 0, ['new' => ['results' => $results]]);
+
+        return response()->json([
+            'success' => $ok > 0,
+            'message' => $ok.' dari '.count($results).' instalasi berhasil heartbeat.',
+            'results' => $results,
+        ]);
     }
 
     /**

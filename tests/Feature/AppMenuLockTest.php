@@ -98,3 +98,14 @@ it('adds a menu locked from the licence page to that licence and shows the FLK',
     expect($licenseApp->features()->where('feature_key', $featureKey)->where('status', 'active')->exists())->toBeTrue();
     $this->actingAs($this->user)->get("/master/apps/{$this->hash}/routes")->assertOk()->assertSee('FLK terbit')->assertSee('Input License');
 });
+
+it('never locks Home and always sends it as open', function () {
+    $home = MasterAppMenu::where('label', 'Home')->first();
+    $this->actingAs($this->user)->post("/master/apps/{$this->hash}/routes/menus/lock", ['menu_ids' => [$home->id], 'feature_name' => 'Home'])
+        ->assertSessionHas('error');
+    $this->actingAs($this->user)->post("/master/apps/{$this->hash}/routes/lock", ['pattern' => 'dash*', 'feature_name' => 'x'])
+        ->assertSessionHasErrors('pattern');
+    expect(MasterAppFeatureRoute::count())->toBe(0)
+        ->and(app(RouteRuleService::class)->rulesFor('ermv3')[0])->toMatchArray(['pattern' => 'uri:', 'action' => 'allow', 'names' => ['dashboard'], 'uris' => ['']]);
+    $this->actingAs($this->user)->get("/master/apps/{$this->hash}/routes")->assertOk()->assertSee('Home · selalu terbuka');
+});

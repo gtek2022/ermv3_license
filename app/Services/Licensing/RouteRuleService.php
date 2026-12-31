@@ -8,6 +8,7 @@ use App\Models\MasterAppMenu;
 use App\Models\MasterAppRoute;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Route manifests from clients, and the route rules sent back to them.
@@ -30,7 +31,8 @@ class RouteRuleService
         $added = 0;
 
         foreach ($routes as $entry) {
-            if (! is_array($entry) || ! isset($entry['uri'])) {
+            // array_key_exists: the root route's "" uri arrives as null (ConvertEmptyStringsToNull).
+            if (! is_array($entry) || ! array_key_exists('uri', $entry)) {
                 continue;
             }
             $key = MasterAppRoute::keyFor($entry);
@@ -86,7 +88,7 @@ class RouteRuleService
                     'parent' => isset($menu['parent']) ? Str::limit((string) $menu['parent'], 145, '') : null,
                     'section' => isset($menu['section']) ? Str::limit((string) $menu['section'], 145, '') : null,
                     'route_name' => isset($menu['route_name']) ? Str::limit((string) $menu['route_name'], 250, '') : null,
-                    'uri' => isset($menu['uri']) ? Str::limit((string) $menu['uri'], 250, '') : null,
+                    'uri' => isset($menu['uri']) || ! empty($menu['route_name']) ? Str::limit((string) ($menu['uri'] ?? ''), 250, '') : null,
                     'controller' => isset($menu['controller']) ? Str::limit((string) $menu['controller'], 250, '') : null,
                     'sort_order' => (int) ($menu['order'] ?? 0),
                     'last_seen_at' => now(),
@@ -115,6 +117,9 @@ class RouteRuleService
      */
     public function lock(string $appCode, string $pattern, string $featureKey, string $featureName, ?int $userId = null): MasterAppFeatureRoute
     {
+        if ($this->coversHome($appCode, $pattern)) {
+            throw ValidationException::withMessages(['pattern' => 'Home (/) tidak bisa dikunci FLK: route ini dipakai setiap aplikasi untuk redirect setelah login.']);
+        }
         $feature = MasterAppFeature::firstOrCreate(
             ['app_code' => $appCode, 'feature_key' => $featureKey],
             ['name' => $featureName, 'category' => 'route', 'requires_license' => true, 'is_active' => true, 'created_by' => $userId]
@@ -151,7 +156,8 @@ class RouteRuleService
 
     public function remove(string $appCode, string $pattern): void
     {
-        MasterAppFeatureRoute::where('app_code', $appCode)->where('pattern', $pattern)->delete();
+        // One by one, so model events fire and clients are pushed the change.
+        MasterAppFeatureRoute::where('app_code', $appCode)->where('pattern', $pattern)->get()->each->delete();
     }
 
     /**
@@ -160,6 +166,54 @@ class RouteRuleService
      * @return list<array{pattern: string, action: string, feature_key: string|null, feature_name: string|null, names: list<string>, uris: list<string>, controllers: list<string>}>
      */
     public function rulesFor(string $appCode): array
+    {
+        return array_merge([$this->homeRule($appCode)], $this->storedRules($appCode));
+    }
+
+    /**
+     * Home ("/") is always open: every app redirects there after login, so locking it would lock
+     * the whole app. Sent first, and the client applies the first rule that matches.
+     *
+     * @return array{pattern: string, action: string, feature_key: null, feature_name: null, names: list<string>, uris: list<string>, controllers: list<string>}
+     */
+    public function homeRule(string $appCode): array
+    {
+        return [
+            'pattern' => 'uri:',
+            'action' => MasterAppFeatureRoute::ACTION_ALLOW,
+            'feature_key' => null,
+            'feature_name' => null,
+            'names' => $this->homeRouteNames($appCode),
+            'uris' => [''],
+            'controllers' => [],
+        ];
+    }
+
+    /**
+     * Would this pattern lock Home ("/")?
+     */
+    public function coversHome(string $appCode, string $pattern): bool
+    {
+        if (str_starts_with($pattern, 'uri:')) {
+            return Str::is(substr($pattern, 4), '');
+        }
+
+        return collect($this->homeRouteNames($appCode))->contains(fn (string $name) => Str::is($pattern, $name));
+    }
+
+    /**
+     * @return list<string>
+     */
+    protected function homeRouteNames(string $appCode): array
+    {
+        return MasterAppRoute::where('app_code', $appCode)->where('uri', '')->where('is_stale', false)
+            ->whereNotNull('route_name')->pluck('route_name')->unique()->values()->all();
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    protected function storedRules(string $appCode): array
     {
         return MasterAppFeatureRoute::with('feature')
             ->where('app_code', $appCode)

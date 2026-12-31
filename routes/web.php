@@ -28,6 +28,7 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
     Route::get('/dashboard/control-center', [DashboardController::class, 'controlCenter'])->name('dashboard.control-center');
     Route::get('/dashboard/alerts/{id}', [DashboardController::class, 'alert'])->whereNumber('id')->name('dashboard.alerts.show');
+    Route::post('/dashboard/push', [DashboardController::class, 'push'])->middleware('throttle:20,1')->name('dashboard.push');
     Route::post('/dashboard/alerts/{id}/review', [DashboardController::class, 'reviewAlert'])->whereNumber('id')->name('dashboard.alerts.review');
 
     // ── Master: Companies ─────────────────────────────────────────────────────

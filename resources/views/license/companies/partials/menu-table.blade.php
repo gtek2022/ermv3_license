@@ -38,7 +38,8 @@
                         <code style="font-size:.6rem;color:#94a3b8;" title="{{ $menu->controller }}">{{ $menu->path }}</code>
                     </td>
                     <td>
-                        @if($locked)<span class="badge" style="background:#fee2e2;color:#991b1b;font-size:.6rem;">🔒 {{ $feat->name }}</span>
+                        @if($menu->isHome())<span class="badge badge-success" style="font-size:.6rem;" title="Dipakai setiap aplikasi untuk redirect setelah login">🏠 Home · selalu terbuka</span>
+                        @elseif($locked)<span class="badge" style="background:#fee2e2;color:#991b1b;font-size:.6rem;">🔒 {{ $feat->name }}</span>
                         @elseif($rule)<span class="badge badge-success" style="font-size:.6rem;">Bebas</span>
                         @else<span class="badge" style="background:#f1f5f9;color:#475569;font-size:.6rem;">Gratis</span>@endif
                     </td>
@@ -86,7 +87,9 @@
                         @endif
                     </td>
                     <td style="white-space:nowrap;">
-                        @if($locked)
+                        @if($menu->isHome())
+                            <span style="font-size:.6rem;color:#64748b;" title="Dipakai setiap aplikasi untuk redirect setelah login">🏠 Tidak bisa dikunci</span>
+                        @elseif($locked)
                             <form method="POST" action="{{ route('master.apps.routes.menus.unlock', $masterAppHash) }}" style="margin:0;display:inline"
                                   data-confirm="Buka kunci menu {{ $menu->label }}? Berlaku untuk semua lisensi {{ $la->app_code }}." data-confirm-type="warning">
                                 @csrf <input type="hidden" name="menu_ids[]" value="{{ $menu->id }}">

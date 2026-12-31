@@ -7,6 +7,7 @@ use App\Models\LicenseApp;
 use App\Models\LicenseCompany;
 use App\Models\LicenseInstallation;
 use App\Models\LicenseLogsSuspicious;
+use App\Services\Licensing\HeartbeatPusher;
 use App\Services\Licensing\LicensePolicyResolver;
 use App\Services\Licensing\LicenseTokenIssuer;
 use App\Services\Licensing\RouteRuleService;
@@ -104,6 +105,7 @@ class LicenseClientController extends Controller
             'package_hash' => 'nullable|string|max:64',
             'tick_at' => 'nullable|date',
             'route_manifest_hash' => 'required|string|max:64',
+            'push_url' => 'nullable|string|max:255',
             'routes' => 'nullable|array|max:5000',
             'menus' => 'nullable|array|max:500',
             'metadata' => 'nullable|array',
@@ -262,6 +264,11 @@ class LicenseClientController extends Controller
         }
         if (! empty($data['domain'])) {
             $values['domain'] = $data['domain'];
+        }
+        if (array_key_exists('push_url', $data)) {
+            $values['meta'] = array_merge((array) ($installation?->meta ?? []), [
+                'push_url' => HeartbeatPusher::acceptableUrl($data['push_url'] ?? null, $data, $installation),
+            ]);
         }
 
         if ($installation) {

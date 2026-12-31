@@ -120,6 +120,9 @@ class AppRouteController extends Controller
             ? MasterAppFeature::where('app_code', $app->code)->where('requires_license', true)->find($data['feature_id'])
             : null;
         $patterns = $menus->map->lockPattern()->unique()->values();
+        if ($menus->contains->isHome() || $patterns->contains(fn (string $p) => $this->rules->coversHome($app->code, $p))) {
+            return back()->with('error', 'Home (/) tidak bisa dikunci FLK: route ini dipakai setiap aplikasi untuk redirect setelah login.');
+        }
         $featureKey = $existing?->feature_key ?? self::keyForPattern($app->code, $patterns->first());
         $featureName = $existing?->name ?? $data['feature_name'];
 

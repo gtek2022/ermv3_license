@@ -3,12 +3,16 @@
 namespace App\Http\Controllers\Master;
 
 use App\Http\Controllers\Controller;
-use App\Models\LogAudit;
+use App\Models\LicenseApp;
 use App\Models\LicenseFeatureActivation;
+use App\Models\LogAudit;
 use App\Models\MasterApp;
 use App\Models\MasterAppFeature;
+use App\Services\Licensing\HeartbeatPusher;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Vinkla\Hashids\Facades\Hashids;
 
@@ -17,6 +21,7 @@ class AppController extends Controller
     public function index(): View
     {
         $apps = MasterApp::withCount('features')->latest()->paginate(20);
+
         return view('master.apps.index', compact('apps'));
     }
 
@@ -28,21 +33,21 @@ class AppController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $data = $request->validate([
-            'code'        => 'required|string|max:50|unique:master_apps,code',
-            'name'        => 'required|string|max:255',
+            'code' => 'required|string|max:50|unique:master_apps,code',
+            'name' => 'required|string|max:255',
             'description' => 'nullable|string',
-            'version'     => 'nullable|string|max:20',
-            'base_url'    => 'nullable|url|max:255',
-            'icon'        => 'nullable|string|max:50',
+            'version' => 'nullable|string|max:20',
+            'base_url' => 'nullable|url|max:255',
+            'icon' => 'nullable|string|max:50',
         ]);
 
         $app = MasterApp::create([...$data, 'created_by' => auth()->id()]);
 
         LogAudit::record('created', 'master_app', [
-            'subject_type'  => 'MasterApp',
-            'subject_id'    => $app->id,
+            'subject_type' => 'MasterApp',
+            'subject_id' => $app->id,
             'subject_label' => $app->name,
-            'new'           => $data,
+            'new' => $data,
         ]);
 
         return redirect()->route('master.apps.show', Hashids::encode($app->id))
@@ -58,7 +63,7 @@ class AppController extends Controller
         // "License this feature to..." directly from the master app page.
         // Filter out orphans whose LicenseCompany was soft-deleted so the
         // view can safely access $la->licenseCompany->id.
-        $licenseApps = \App\Models\LicenseApp::with('licenseCompany.company')
+        $licenseApps = LicenseApp::with('licenseCompany.company')
             ->where('app_code', $app->code)
             ->where('status', 'active')
             ->whereHas('licenseCompany') // exclude orphans
@@ -80,12 +85,12 @@ class AppController extends Controller
             ->get()
             ->groupBy('installation_uuid')
             ->map(fn ($rows) => [
-                'total'        => $rows->count(),
-                'live'         => $rows->filter(fn ($a) => $a->isCurrentlyActive())->count(),
-                'lapsed'       => $rows->filter(fn ($a) => $a->isExpired() && $a->status !== 'revoked')->count(),
-                'revoked'      => $rows->where('status', 'revoked')->count(),
-                'first_seen'   => $rows->min('activated_at'),
-                'last_seen'    => $rows->max('updated_at'),
+                'total' => $rows->count(),
+                'live' => $rows->filter(fn ($a) => $a->isCurrentlyActive())->count(),
+                'lapsed' => $rows->filter(fn ($a) => $a->isExpired() && $a->status !== 'revoked')->count(),
+                'revoked' => $rows->where('status', 'revoked')->count(),
+                'first_seen' => $rows->min('activated_at'),
+                'last_seen' => $rows->max('updated_at'),
                 'fingerprints' => $rows->pluck('fingerprint')->filter()->unique()->count(),
             ])
             ->sortByDesc('last_seen');
@@ -96,6 +101,7 @@ class AppController extends Controller
     public function edit(string $hash): View
     {
         $app = $this->findOrFail($hash);
+
         return view('master.apps.edit', compact('app'));
     }
 
@@ -104,13 +110,13 @@ class AppController extends Controller
         $app = $this->findOrFail($hash);
 
         $data = $request->validate([
-            'code'        => 'required|string|max:50|unique:master_apps,code,' . $app->id,
-            'name'        => 'required|string|max:255',
+            'code' => 'required|string|max:50|unique:master_apps,code,'.$app->id,
+            'name' => 'required|string|max:255',
             'description' => 'nullable|string',
-            'version'     => 'nullable|string|max:20',
-            'base_url'    => 'nullable|url|max:255',
-            'status'      => 'required|in:active,inactive,deprecated',
-            'icon'        => 'nullable|string|max:50',
+            'version' => 'nullable|string|max:20',
+            'base_url' => 'nullable|url|max:255',
+            'status' => 'required|in:active,inactive,deprecated',
+            'icon' => 'nullable|string|max:50',
         ]);
 
         $app->update([...$data, 'updated_by' => auth()->id()]);
@@ -125,10 +131,10 @@ class AppController extends Controller
         $app = $this->findOrFail($hash);
 
         $data = $request->validate([
-            'feature_key'      => 'required|string|max:100',
-            'name'             => 'required|string|max:255',
-            'description'      => 'nullable|string',
-            'category'         => 'nullable|string|max:50',
+            'feature_key' => 'required|string|max:100',
+            'name' => 'required|string|max:255',
+            'description' => 'nullable|string',
+            'category' => 'nullable|string|max:50',
             'requires_license' => 'boolean',
             // Lifetime atau berjangka, dipilih eksplisit. Kolom kosong tidak dipakai sebagai penanda
             // lifetime di form: admin tidak bisa membedakan "sengaja permanen" dari "lupa mengisi",
@@ -141,12 +147,12 @@ class AppController extends Controller
         $durationMinutes = $this->durationMinutesOrFail($data);
 
         $feature = MasterAppFeature::create([
-            'app_code'         => $app->code,
-            'feature_key'      => $data['feature_key'],
-            'name'             => $data['name'],
-            'description'      => $data['description'] ?? null,
-            'category'         => $data['category'] ?? null,
-            'is_active'        => true,
+            'app_code' => $app->code,
+            'feature_key' => $data['feature_key'],
+            'name' => $data['name'],
+            'description' => $data['description'] ?? null,
+            'category' => $data['category'] ?? null,
+            'is_active' => true,
             'requires_license' => $requiresLicense,
             // Masa aktif hanya berarti untuk fitur berlisensi: fitur gratis tidak pernah diaktivasi,
             // jadi tidak ada saat mulai untuk menghitung tenggatnya.
@@ -155,10 +161,10 @@ class AppController extends Controller
             // MasterAppFeature::setDurationMinutes(). Di sini ikut ditulis langsung karena create()
             // tidak bisa memakai setter itu.
             'license_duration_minutes' => $requiresLicense ? $durationMinutes : null,
-            'license_duration_days'    => ($requiresLicense && $durationMinutes !== null)
+            'license_duration_days' => ($requiresLicense && $durationMinutes !== null)
                                             ? max(1, (int) ceil($durationMinutes / 1440))
                                             : null,
-            'created_by'       => auth()->id(),
+            'created_by' => auth()->id(),
         ]);
 
         $plainKey = null;
@@ -166,10 +172,10 @@ class AppController extends Controller
             $plainKey = $feature->generateFeatureLicenseKey();
         }
 
-        $message = 'Feature "' . $feature->name . '" added.';
+        $message = 'Feature "'.$feature->name.'" added.';
         if ($plainKey) {
-            $message .= ' Feature License Key: ' . $plainKey . ' — Catat segera, tidak akan ditampilkan lagi.';
-            $message .= ' Masa aktif: ' . $feature->validityLabel() . '.';
+            $message .= ' Feature License Key: '.$plainKey.' — Catat segera, tidak akan ditampilkan lagi.';
+            $message .= ' Masa aktif: '.$feature->validityLabel().'.';
         }
 
         return back()->with('success', $message);
@@ -207,12 +213,12 @@ class AppController extends Controller
             ->count();
 
         $message = $feature->isLifetime()
-            ? 'Masa aktif "' . $feature->name . '" sekarang Lifetime - aktivasi baru tidak akan kedaluwarsa.'
-            : 'Masa aktif "' . $feature->name . '" sekarang ' . $feature->validityLabel() . '.';
+            ? 'Masa aktif "'.$feature->name.'" sekarang Lifetime - aktivasi baru tidak akan kedaluwarsa.'
+            : 'Masa aktif "'.$feature->name.'" sekarang '.$feature->validityLabel().'.';
 
         if ($liveCount > 0) {
-            $message .= ' ' . $liveCount . ' aktivasi yang sedang berjalan tetap memakai tenggat lamanya;'
-                . ' masa aktif baru berlaku saat aktivasi berikutnya.';
+            $message .= ' '.$liveCount.' aktivasi yang sedang berjalan tetap memakai tenggat lamanya;'
+                .' masa aktif baru berlaku saat aktivasi berikutnya.';
         }
 
         return back()->with('success', $message);
@@ -255,8 +261,8 @@ class AppController extends Controller
 
         $activation->update(['status' => 'revoked', 'revoked_at' => now()]);
 
-        return back()->with('success', 'Aktivasi "' . $feature->name . '" untuk instalasi '
-            . substr($data['installation_uuid'], 0, 13) . '… dicabut.');
+        return back()->with('success', 'Aktivasi "'.$feature->name.'" untuk instalasi '
+            .substr($data['installation_uuid'], 0, 13).'… dicabut.');
     }
 
     /**
@@ -281,9 +287,10 @@ class AppController extends Controller
         if ($count === 0) {
             return back()->withErrors(['error' => 'Tidak ada aktivasi aktif untuk instalasi itu.']);
         }
+        app(HeartbeatPusher::class)->queue(['installation_uuid' => $data['installation_uuid']], 'FLK instalasi dicabut');
 
-        return back()->with('success', $count . ' aktivasi instalasi '
-            . substr($data['installation_uuid'], 0, 13) . '… dicabut.');
+        return back()->with('success', $count.' aktivasi instalasi '
+            .substr($data['installation_uuid'], 0, 13).'… dicabut.');
     }
 
     /**
@@ -314,7 +321,7 @@ class AppController extends Controller
 
         if ($liveCount > 0) {
             return back()->withErrors([
-                'error' => 'Instalasi ini masih punya ' . $liveCount . ' aktivasi hidup. Cabut dulu, baru hapus.',
+                'error' => 'Instalasi ini masih punya '.$liveCount.' aktivasi hidup. Cabut dulu, baru hapus.',
             ]);
         }
 
@@ -327,13 +334,13 @@ class AppController extends Controller
         $rows->delete();
 
         LogAudit::record('deleted', 'license_feature_activations', [
-            'subject_type'  => 'LicenseFeatureActivation',
-            'subject_label' => $app->code . ' / ' . substr($data['installation_uuid'], 0, 13),
-            'previous'      => ['rows' => $deleted, 'installation_uuid' => $data['installation_uuid']],
+            'subject_type' => 'LicenseFeatureActivation',
+            'subject_label' => $app->code.' / '.substr($data['installation_uuid'], 0, 13),
+            'previous' => ['rows' => $deleted, 'installation_uuid' => $data['installation_uuid']],
         ]);
 
-        return back()->with('success', $deleted . ' catatan aktivasi instalasi '
-            . substr($data['installation_uuid'], 0, 13) . '… dihapus permanen.');
+        return back()->with('success', $deleted.' catatan aktivasi instalasi '
+            .substr($data['installation_uuid'], 0, 13).'… dihapus permanen.');
     }
 
     /**
@@ -385,11 +392,11 @@ class AppController extends Controller
     private function durationRules(): array
     {
         return [
-            'license_validity_mode'   => 'nullable|in:lifetime,term',
-            'license_duration_unit'   => 'nullable|in:' . implode(',', array_keys(MasterAppFeature::DURATION_UNITS)),
+            'license_validity_mode' => 'nullable|in:lifetime,term',
+            'license_duration_unit' => 'nullable|in:'.implode(',', array_keys(MasterAppFeature::DURATION_UNITS)),
             'license_duration_amount' => 'nullable|integer|min:1|required_if:license_validity_mode,term',
             // Dipertahankan supaya permintaan lama yang mengirim jumlah hari tetap diterima.
-            'license_duration_days'   => 'nullable|integer|min:1|max:3650',
+            'license_duration_days' => 'nullable|integer|min:1|max:3650',
         ];
     }
 
@@ -404,7 +411,7 @@ class AppController extends Controller
         $minutes = $this->resolveDurationMinutes($data);
 
         if ($minutes !== null && $minutes > MasterAppFeature::MAX_DURATION_MINUTES) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
+            throw ValidationException::withMessages([
                 'license_duration_amount' => 'Masa aktif maksimal 10 tahun. Di atas itu pilih Lifetime.',
             ]);
         }
@@ -418,10 +425,10 @@ class AppController extends Controller
         $feature = MasterAppFeature::findOrFail($featureId);
         $feature->update(['is_active' => ! $feature->is_active]);
 
-        return back()->with('success', 'Feature "' . $feature->name . '" ' . ($feature->is_active ? 'diaktifkan' : 'dinonaktifkan') . '.');
+        return back()->with('success', 'Feature "'.$feature->name.'" '.($feature->is_active ? 'diaktifkan' : 'dinonaktifkan').'.');
     }
 
-    public function retrieveFeatureKey(string $hash, int $featureId): \Illuminate\Http\JsonResponse
+    public function retrieveFeatureKey(string $hash, int $featureId): JsonResponse
     {
         $app = $this->findOrFail($hash);
         $feature = MasterAppFeature::findOrFail($featureId);
@@ -440,8 +447,8 @@ class AppController extends Controller
         }
 
         return response()->json([
-            'success'  => true,
-            'key'      => $key,
+            'success' => true,
+            'key' => $key,
             'app_name' => $app->name,
             'app_code' => $app->code,
         ]);
@@ -462,8 +469,9 @@ class AppController extends Controller
         LicenseFeatureActivation::where('feature_key', $feature->feature_key)
             ->where('app_code', $feature->app_code)
             ->update(['status' => 'revoked', 'revoked_at' => now()]);
+        app(HeartbeatPusher::class)->queue(['app_code' => $feature->app_code], 'FLK dibuat ulang');
 
-        return back()->with('success', 'Kunci baru: ' . $newKey . ' — Semua aktivasi lama dicabut. Aplikasi client harus aktivasi ulang.');
+        return back()->with('success', 'Kunci baru: '.$newKey.' — Semua aktivasi lama dicabut. Aplikasi client harus aktivasi ulang.');
     }
 
     /**
@@ -480,14 +488,14 @@ class AppController extends Controller
         $app = $this->findOrFail($hash);
 
         // Block kalau masih ada license_apps active yang memakai code ini
-        $activeLicenseApps = \App\Models\LicenseApp::where('app_code', $app->code)
+        $activeLicenseApps = LicenseApp::where('app_code', $app->code)
             ->where('status', 'active')
             ->count();
 
         if ($activeLicenseApps > 0) {
             return back()->with('error',
                 "Tidak dapat menghapus app \"{$app->name}\" — masih ada {$activeLicenseApps} lisensi aktif yang memakai app code \"{$app->code}\". "
-                . "Cancel/suspend semua lisensi terkait dulu sebelum hapus app."
+                .'Cancel/suspend semua lisensi terkait dulu sebelum hapus app.'
             );
         }
 
@@ -499,7 +507,7 @@ class AppController extends Controller
         if ($activeFeatureActivations > 0) {
             return back()->with('error',
                 "Tidak dapat menghapus app \"{$app->name}\" — masih ada {$activeFeatureActivations} feature activation aktif. "
-                . "Revoke semua FLK aktif untuk app ini dulu."
+                .'Revoke semua FLK aktif untuk app ini dulu.'
             );
         }
 
@@ -514,8 +522,8 @@ class AppController extends Controller
         });
 
         LogAudit::record('deleted', 'master_app', [
-            'subject_type'  => 'MasterApp',
-            'subject_id'    => $app->id,
+            'subject_type' => 'MasterApp',
+            'subject_id' => $app->id,
             'subject_label' => $app->name,
         ]);
 
@@ -527,6 +535,7 @@ class AppController extends Controller
     {
         $ids = Hashids::decode($hash);
         abort_if(empty($ids), 404);
+
         return MasterApp::findOrFail($ids[0]);
     }
 }

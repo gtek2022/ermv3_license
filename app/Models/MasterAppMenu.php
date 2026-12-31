@@ -38,6 +38,14 @@ class MasterAppMenu extends Model
     }
 
     /**
+     * Home ("/"): never lockable, every app redirects there after login.
+     */
+    public function isHome(): bool
+    {
+        return $this->path === '/' || ($this->route_name !== null && $this->uri !== null && ltrim($this->uri, '/') === '');
+    }
+
+    /**
      * A MasterAppRoute-like view of this menu's route, for rule matching.
      */
     public function asRoute(): MasterAppRoute

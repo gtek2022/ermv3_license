@@ -18,6 +18,7 @@ beforeEach(function () {
         ['name' => 'kpi.index', 'uri' => 'kpi', 'methods' => ['GET'], 'controller' => 'App\Http\Controllers\KpiController@index'],
         ['name' => 'kpi.tender', 'uri' => 'kpi/tender/{id}', 'methods' => ['GET'], 'controller' => 'App\Http\Controllers\KpiController@tender'],
         ['name' => 'dashboard', 'uri' => '/', 'methods' => ['GET'], 'controller' => 'App\Http\Controllers\HomeController@index'],
+        ['name' => 'report.yoy', 'uri' => 'report/yoy', 'methods' => ['GET'], 'controller' => 'App\Http\Controllers\ReportController@yoy'],
     ]);
 });
 
@@ -46,8 +47,8 @@ it('derives the FLK key from the route pattern and can reuse an existing FLK', f
     $feature = MasterAppFeature::where('app_code', 'pds')->sole();
     expect($feature->feature_key)->toBe('route_kpi')->and($feature->name)->toBe('KPI Lead Time')->and($feature->requires_license)->toBeTrue();
 
-    $this->actingAs($this->user)->post("/master/apps/{$this->hash}/routes/lock", ['pattern' => 'dashboard', 'feature_name' => 'x', 'feature_id' => $feature->id]);
-    expect(MasterAppFeatureRoute::where('pattern', 'dashboard')->value('master_app_feature_id'))->toBe($feature->id)
+    $this->actingAs($this->user)->post("/master/apps/{$this->hash}/routes/lock", ['pattern' => 'report.yoy', 'feature_name' => 'x', 'feature_id' => $feature->id]);
+    expect(MasterAppFeatureRoute::where('pattern', 'report.yoy')->value('master_app_feature_id'))->toBe($feature->id)
         ->and(MasterAppFeature::count())->toBe(1);
 
     $this->actingAs($this->user)->get("/master/apps/{$this->hash}/routes")->assertOk()->assertSee('Buat ulang FLK')->assertDontSee('name="feature_key"', false);

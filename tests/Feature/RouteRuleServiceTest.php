@@ -53,9 +53,9 @@ it('orders rules most specific first so an allow beats a group lock', function (
 
     $rules = $service->rulesFor('pds');
 
-    expect($rules[0]['pattern'])->toBe('kpi.tender')
-        ->and($rules[0]['action'])->toBe('allow')
-        ->and($rules[1]['feature_key'])->toBe('kpi');
+    expect($rules[1]['pattern'])->toBe('kpi.tender')
+        ->and($rules[1]['action'])->toBe('allow')
+        ->and($rules[2]['feature_key'])->toBe('kpi');
 });
 
 it('keeps a rule matching a renamed route through its identities', function () {
@@ -78,4 +78,14 @@ it('reports lock rules that match no current route', function () {
 
     expect($service->orphanedRules('pds')->pluck('pattern')->all())->toBe(['forecast.*']);
     expect(MasterAppFeatureRoute::count())->toBe(1);
+});
+
+it('stores the root route even when its empty uri arrives as null', function () {
+    $service = app(RouteRuleService::class);
+    $service->storeManifest('pds', [['name' => 'home', 'uri' => null, 'methods' => ['GET'], 'controller' => 'Closure']]);
+
+    expect(MasterAppRoute::where('route_name', 'home')->value('uri'))->toBe('')
+        ->and($service->coversHome('pds', 'home'))->toBeTrue()
+        ->and($service->coversHome('pds', 'kpi.*'))->toBeFalse()
+        ->and($service->rulesFor('pds')[0]['names'])->toBe(['home']);
 });
