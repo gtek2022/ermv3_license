@@ -385,6 +385,10 @@ document.addEventListener('DOMContentLoaded', function() {
              */
             $masterAppId = \App\Models\MasterApp::where('code', $la->app_code)->value('id');
             $masterAppHash = $masterAppId ? Hashids::encode($masterAppId) : null;
+            // Which routes each FLK locks in the client (gemilang/license-client). An FLK is a set of
+            // route groups, not a key the app code checks.
+            $routeRules = \App\Models\MasterAppFeatureRoute::where('app_code', $la->app_code)->where('action', 'require')
+                ->get()->groupBy('master_app_feature_id');
         @endphp
         <div style="border-bottom:1px solid #f1f5f9;padding:1rem 1.25rem;">
 
@@ -401,6 +405,9 @@ document.addEventListener('DOMContentLoaded', function() {
                 @else
                     <span class="badge badge-yellow" style="margin-left:auto;">{{ $activeCount }} / {{ $allMasterFeatures->count() }} Fitur Aktif</span>
                 @endif
+                @if($masterAppHash)
+                    <a href="{{ route('master.apps.routes.index', $masterAppHash) }}" class="btn btn-secondary btn-sm" style="font-size:.68rem;">🔒 Kelola menu terkunci</a>
+                @endif
             </div>
 
             @if($allMasterFeatures->isEmpty())
@@ -413,7 +420,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 <table style="font-size:.78rem;">
                     <thead>
                         <tr>
-                            <th>Fitur</th>
+                            <th>Menu terkunci (route)</th>
                             <th>Tipe</th>
                             <th>Status Master</th>
                             <th>Status Lisensi</th>
@@ -480,9 +487,18 @@ document.addEventListener('DOMContentLoaded', function() {
                             {{-- Feature name --}}
                             <td>
                                 <div style="font-weight:600;">{{ $feat->name }}</div>
-                                <div style="font-size:.65rem;color:#94a3b8;font-family:monospace;">{{ $feat->feature_key }}</div>
-                                @if($feat->category)
-                                <span style="font-size:.58rem;background:#f1f5f9;border-radius:3px;padding:.02rem .28rem;color:#64748b;">{{ $feat->category }}</span>
+                                @php $featRoutes = $routeRules->get($feat->id, collect()); @endphp
+                                @if($featRoutes->isNotEmpty())
+                                    <div style="display:flex;flex-wrap:wrap;gap:.2rem;margin-top:.2rem;">
+                                        @foreach($featRoutes as $fr)
+                                            <code style="font-size:.6rem;background:#e0ecff;color:#1e40af;border-radius:3px;padding:.02rem .3rem;" title="{{ count($fr->identities['names'] ?? []) }} route">🔒 {{ $fr->pattern }}</code>
+                                        @endforeach
+                                    </div>
+                                @elseif($feat->requires_license)
+                                    <div style="font-size:.62rem;color:#b45309;margin-top:.2rem;">
+                                        ⚠ Belum terhubung ke route: FLK ini tidak mengunci menu apa pun di aplikasi v2.
+                                        @if($masterAppHash)<a href="{{ route('master.apps.routes.index', $masterAppHash) }}" style="color:#1a3a6b;">Hubungkan</a>@endif
+                                    </div>
                                 @endif
                             </td>
 
