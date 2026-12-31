@@ -74,4 +74,6 @@ Route::prefix('platform/v2')->group(function () {
         ->middleware('throttle:60,1')->name('platform.v2.heartbeat');
     Route::post('alert', [LicenseClientController::class, 'alert'])
         ->middleware('throttle:30,1')->name('platform.v2.alert');
+    Route::post('pending', [LicenseClientController::class, 'pending'])
+        ->middleware('throttle:120,1')->name('platform.v2.pending');
 });

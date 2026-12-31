@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -154,13 +155,19 @@ class HeartbeatPusher
      * Push now and wait for the answers. Records the outcome on each installation.
      *
      * @param  Collection<int, LicenseInstallation>  $installations
-     * @return list<array{id: int, host: string, ok: bool, http: int|null, message: string, ms: int}>
+     * @return list<array{id: int, host: string, ok: bool, queued: bool, http: int|null, message: string, ms: int}>
      */
     public function push(Collection $installations, string $reason = 'manual'): array
     {
         $installations = $installations->filter(fn (LicenseInstallation $i) => self::urlOf($i) !== null)->values();
         if ($installations->isEmpty()) {
             return [];
+        }
+
+        // Fallback for clients Gemilang cannot reach (VPN, internal DNS): they poll every minute
+        // from their scheduler and heartbeat when this flag is set. Cleared by the heartbeat.
+        foreach ($installations as $installation) {
+            Cache::put(self::pendingKey($installation->installation_uuid), $reason, now()->addDay());
         }
 
         $results = [];
@@ -204,6 +211,29 @@ class HeartbeatPusher
         return $host !== '' && in_array($host, $known, true) ? $url : null;
     }
 
+    public static function pendingKey(string $installationUuid): string
+    {
+        return 'license-push-pending:'.$installationUuid;
+    }
+
+    /**
+     * Called by the heartbeat: a queued push has now been delivered through the client's poll.
+     */
+    public static function delivered(LicenseInstallation $installation): void
+    {
+        if (Cache::pull(self::pendingKey($installation->installation_uuid)) === null) {
+            return;
+        }
+        $meta = (array) ($installation->meta ?? []);
+        if (($meta['push']['queued'] ?? false) && ! isset($meta['push']['delivered_at'])) {
+            $meta['push']['ok'] = true;
+            $meta['push']['delivered_at'] = now()->toIso8601String();
+            $meta['push']['message'] = 'Diterima lewat cron client.';
+            $installation->meta = $meta;
+            $installation->saveQuietly();
+        }
+    }
+
     public static function urlOf(LicenseInstallation $installation): ?string
     {
         $url = ((array) ($installation->meta ?? []))['push_url'] ?? null;
@@ -234,7 +264,7 @@ class HeartbeatPusher
     }
 
     /**
-     * @return array{id: int, host: string, ok: bool, http: int|null, message: string, ms: int}
+     * @return array{id: int, host: string, ok: bool, queued: bool, http: int|null, message: string, ms: int}
      */
     protected function record(LicenseInstallation $installation, mixed $response, string $reason, int $ms): array
     {
@@ -247,10 +277,12 @@ class HeartbeatPusher
         } else {
             $ok = false;
             $http = null;
-            $message = 'Tidak bisa dihubungi: '.Str::limit($response instanceof \Throwable ? $response->getMessage() : 'tidak ada respons', 160);
+            $message = 'Tidak bisa dihubungi langsung, client mengambil perubahan di cron berikutnya (≤ 1 menit).';
+            $error = Str::limit($response instanceof \Throwable ? $response->getMessage() : 'tidak ada respons', 160);
         }
+        $queued = ! $ok && $http === null;
 
-        $entry = ['at' => now()->toIso8601String(), 'ok' => $ok, 'http' => $http, 'message' => $message, 'reason' => $reason, 'ms' => $ms];
+        $entry = ['at' => now()->toIso8601String(), 'ok' => $ok, 'queued' => $queued, 'http' => $http, 'message' => $message, 'error' => $error ?? null, 'reason' => $reason, 'ms' => $ms];
         $installation->refresh();
         $meta = (array) ($installation->meta ?? []);
         $meta['push'] = $entry;
@@ -262,6 +294,6 @@ class HeartbeatPusher
             Log::info('[HeartbeatPusher] push failed', ['installation' => $installation->id, 'http' => $http, 'message' => $message]);
         }
 
-        return ['id' => $installation->id, 'host' => $installation->declared_domain ?: ($installation->domain ?: '—'), 'ok' => $ok, 'http' => $http, 'message' => $message, 'ms' => $ms];
+        return ['id' => $installation->id, 'host' => $installation->declared_domain ?: ($installation->domain ?: '—'), 'ok' => $ok, 'queued' => $queued, 'http' => $http, 'message' => $message, 'ms' => $ms];
     }
 }

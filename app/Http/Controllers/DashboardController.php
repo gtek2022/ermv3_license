@@ -147,11 +147,12 @@ class DashboardController extends Controller
 
         $results = $pusher->push($installations, 'manual · '.auth()->user()?->name);
         $ok = collect($results)->where('ok', true)->count();
+        $queued = collect($results)->where('queued', true)->count();
         LicenseLogsAudit::record('heartbeat_pushed', 'license_installation', $installations->count() === 1 ? $installations->first()->id : 0, ['new' => ['results' => $results]]);
 
         return response()->json([
-            'success' => $ok > 0,
-            'message' => $ok.' dari '.count($results).' instalasi berhasil heartbeat.',
+            'success' => $ok + $queued > 0,
+            'message' => $ok.' dari '.count($results).' instalasi langsung heartbeat'.($queued ? ', '.$queued.' menyusul lewat cron client (≤ 1 menit)' : '').'.',
             'results' => $results,
         ]);
     }

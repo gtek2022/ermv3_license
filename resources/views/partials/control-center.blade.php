@@ -130,7 +130,11 @@
 
                         <footer class="fc-card-foot">
                             <div class="fc-push-status">
-                                @if($push)
+                                @if($push && ($push['queued'] ?? false) && empty($push['delivered_at']))
+                                    <span class="fc-wait" title="{{ $push['message'] }} · {{ $push['reason'] ?? '' }}&#10;{{ $push['error'] ?? '' }}">⏳ Push menunggu cron client · {{ Carbon::parse($push['at'])->diffForHumans(short: true) }}</span>
+                                @elseif($push && ! empty($push['delivered_at']))
+                                    <span class="fc-ok" title="{{ $push['reason'] ?? '' }} · server ini tidak bisa dijangkau langsung dari Gemilang (VPN/DNS internal)">✓ Push via cron · {{ Carbon::parse($push['delivered_at'])->diffForHumans(short: true) }}</span>
+                                @elseif($push)
                                     <span class="{{ $push['ok'] ? 'fc-ok' : 'fc-bad' }}" title="{{ $push['message'] }} · {{ $push['reason'] ?? '' }}">
                                         {{ $push['ok'] ? '✓' : '✗' }} Push {{ Carbon::parse($push['at'])->diffForHumans(short: true) }}{{ $push['ok'] ? ' · '.number_format($push['ms'] / 1000, 1).'s' : '' }}
                                     </span>

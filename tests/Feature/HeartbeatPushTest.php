@@ -10,6 +10,7 @@ use App\Services\Licensing\LicenseTokenIssuer;
 use App\Services\Licensing\RouteRuleService;
 use App\Services\Licensing\SigningService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use LucaLongo\Licensing\Models\License;
@@ -118,4 +119,20 @@ it('shows the fleet dashboard with a push button for pushable installations', fu
     $this->actingAs($this->user)->get('/dashboard')->assertOk()
         ->assertSee('Push heartbeat ke semua')->assertSee('data-push="'.$this->installation->id.'"', false)
         ->assertSee('Push ready')->assertSee('How licensing works');
+});
+
+it('queues the push for unreachable clients and marks it delivered on their next heartbeat', function () {
+    Http::fake(['erm.example.com/*' => fn () => throw new ConnectionException('Could not resolve host')]);
+
+    $this->actingAs($this->user)->postJson('/dashboard/push', ['installation_id' => $this->installation->id])
+        ->assertOk()->assertJsonPath('success', true)->assertJsonPath('results.0.queued', true);
+    $this->postJson('/api/platform/v2/pending', ['installation_uuid' => 'uuid-push'])->assertJsonPath('pending', true);
+    $this->postJson('/api/platform/v2/pending', ['installation_uuid' => 'someone-else'])->assertJsonPath('pending', false);
+
+    HeartbeatPusher::delivered($this->installation->fresh());
+
+    expect($this->installation->fresh()->meta['push'])->toMatchArray(['ok' => true, 'queued' => true])
+        ->and($this->installation->fresh()->meta['push']['delivered_at'])->not->toBeNull();
+    $this->postJson('/api/platform/v2/pending', ['installation_uuid' => 'uuid-push'])->assertJsonPath('pending', false);
+    $this->actingAs($this->user)->get('/dashboard')->assertOk()->assertSee('Push via cron');
 });

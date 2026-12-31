@@ -13,6 +13,7 @@ use App\Services\Licensing\LicenseTokenIssuer;
 use App\Services\Licensing\RouteRuleService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use LucaLongo\Licensing\Contracts\UsageRegistrar;
 use LucaLongo\Licensing\Licensing;
@@ -145,8 +146,22 @@ class LicenseClientController extends Controller
         $usage->fill(['meta' => $currentMeta])->save();
 
         $installation = $this->syncInstallation($company, $licenseApp, $usage->fresh(), $data, $request);
+        HeartbeatPusher::delivered($installation);
 
         return $this->tokenResponse($company, $licenseApp, $installation);
+    }
+
+    /**
+     * Polled every minute by the client's scheduler: should it heartbeat now?
+     *
+     * The fallback for installations Gemilang cannot reach directly (VPN, internal DNS). Only a
+     * cache lookup, no database, and the answer reveals nothing beyond "yes / no".
+     */
+    public function pending(Request $request): JsonResponse
+    {
+        $data = $request->validate(['installation_uuid' => 'required|string|max:64']);
+
+        return response()->json(['success' => true, 'pending' => Cache::has(HeartbeatPusher::pendingKey($data['installation_uuid']))]);
     }
 
     public function alert(Request $request): JsonResponse

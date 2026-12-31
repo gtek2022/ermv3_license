@@ -64,7 +64,7 @@
     .fc-chip{border-radius:6px;padding:.12rem .45rem;font-size:.6rem;font-weight:700}
     .fc-chip-ok{background:#ecfdf5;color:#047857}.fc-chip-warn{background:#fffbeb;color:#b45309}.fc-chip-bad{background:#fef2f2;color:#b91c1c}.fc-chip-mute{background:#f1f5f9;color:#64748b}
     .fc-card-foot{display:flex;align-items:center;gap:.35rem;border-top:1px dashed #e2e8f0;padding-top:.5rem;margin-top:auto}
-    .fc-push-status{flex:1;min-width:0;font-size:.64rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fc-ok{color:#047857;font-weight:700}.fc-bad{color:#b91c1c;font-weight:700}
+    .fc-push-status{flex:1;min-width:0;font-size:.64rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fc-ok{color:#047857;font-weight:700}.fc-wait{color:#b45309;font-weight:700}.fc-bad{color:#b91c1c;font-weight:700}
     .fc-empty{grid-column:1/-1;text-align:center;color:#94a3b8;font-size:.78rem;padding:2rem 1rem}.fc-all-good{color:#16a34a;font-weight:700}
 
     .fc-attention-list{max-height:720px;overflow:auto}
@@ -250,8 +250,10 @@
             headers: {'X-CSRF-TOKEN': csrf, 'Accept': 'application/json', 'Content-Type': 'application/json'},
             body: JSON.stringify(all ? {} : {installation_id: +target})
         }).then(function (r) { return r.json(); }).then(function (res) {
-            var fails = (res.results || []).filter(function (x) { return !x.ok; });
-            if (res.success && !fails.length) { toast('success', '⚡ ' + res.message); }
+            var fails = (res.results || []).filter(function (x) { return !x.ok && !x.queued; });
+            var queued = (res.results || []).filter(function (x) { return x.queued; });
+            if (queued.length) { toast('info', '⏳ ' + queued.map(function (q) { return q.host; }).join(', ') + ': tidak terjangkau langsung, perubahan diambil client di cron berikutnya (≤ 1 menit).'); }
+            if (!fails.length) { if (res.success) toast('success', '⚡ ' + res.message); }
             else if (res.success) { toast('warning', res.message + ' Gagal: ' + fails.map(function (f) { return f.host + ' (' + f.message + ')'; }).join('; ')); }
             else { toast('danger', fails.length ? fails[0].host + ': ' + fails[0].message : (res.message || 'Push gagal.')); }
             return refresh().then(function () {
