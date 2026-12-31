@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\MasterApp;
+use App\Models\MasterAppFeature;
 use App\Models\MasterAppFeatureRoute;
 use App\Models\User;
 use App\Services\Licensing\RouteRuleService;
@@ -26,19 +27,28 @@ it('shows route groups', function () {
 });
 
 it('locks a group, frees one route and removes the rule', function () {
-    $this->actingAs($this->user)->post("/master/apps/{$this->hash}/routes/lock", ['pattern' => 'kpi.*', 'feature_key' => 'kpi', 'feature_name' => 'KPI'])->assertRedirect();
+    $this->actingAs($this->user)->post("/master/apps/{$this->hash}/routes/lock", ['pattern' => 'kpi.*', 'feature_name' => 'KPI'])->assertRedirect();
     $this->actingAs($this->user)->post("/master/apps/{$this->hash}/routes/allow", ['pattern' => 'kpi.tender'])->assertRedirect();
 
     expect(MasterAppFeatureRoute::where('app_code', 'pds')->pluck('action', 'pattern')->all())
         ->toBe(['kpi.*' => 'require', 'kpi.tender' => 'allow']);
 
-    $this->actingAs($this->user)->get("/master/apps/{$this->hash}/routes")->assertOk()->assertSee('Dikunci')->assertSee('Bebas');
+    $this->actingAs($this->user)->get("/master/apps/{$this->hash}/routes")->assertOk()->assertSee('Buat ulang FLK')->assertSee('Bebas');
 
     $this->actingAs($this->user)->post("/master/apps/{$this->hash}/routes/remove", ['pattern' => 'kpi.tender'])->assertRedirect();
     expect(MasterAppFeatureRoute::where('pattern', 'kpi.tender')->exists())->toBeFalse();
 });
 
-it('rejects an invalid feature key', function () {
-    $this->actingAs($this->user)->post("/master/apps/{$this->hash}/routes/lock", ['pattern' => 'kpi.*', 'feature_key' => 'KPI LEAD', 'feature_name' => 'x'])
-        ->assertSessionHasErrors('feature_key');
+it('derives the FLK key from the route pattern and can reuse an existing FLK', function () {
+    $this->actingAs($this->user)->post("/master/apps/{$this->hash}/routes/lock", ['pattern' => 'kpi.*', 'feature_name' => 'KPI Lead Time'])
+        ->assertSessionHas('success', fn ($m) => str_contains($m, 'FLK: FLK-'));
+
+    $feature = MasterAppFeature::where('app_code', 'pds')->sole();
+    expect($feature->feature_key)->toBe('route_kpi')->and($feature->name)->toBe('KPI Lead Time')->and($feature->requires_license)->toBeTrue();
+
+    $this->actingAs($this->user)->post("/master/apps/{$this->hash}/routes/lock", ['pattern' => 'dashboard', 'feature_name' => 'x', 'feature_id' => $feature->id]);
+    expect(MasterAppFeatureRoute::where('pattern', 'dashboard')->value('master_app_feature_id'))->toBe($feature->id)
+        ->and(MasterAppFeature::count())->toBe(1);
+
+    $this->actingAs($this->user)->get("/master/apps/{$this->hash}/routes")->assertOk()->assertSee('Buat ulang FLK')->assertDontSee('name="feature_key"', false);
 });

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Master;
 
 use App\Http\Controllers\Controller;
+use App\Models\LicenseFeatureActivation;
 use App\Models\LicenseInstallation;
 use App\Models\LicenseLogsAudit;
 use App\Models\MasterApp;
@@ -57,7 +58,9 @@ class AppRouteController extends Controller
             'rules' => $rules,
             'orphans' => $this->rules->orphanedRules($app->code),
             'lastManifest' => $lastManifest,
-            'features' => MasterAppFeature::where('app_code', $app->code)->orderBy('name')->get(),
+            'features' => MasterAppFeature::where('app_code', $app->code)->where('requires_license', true)->orderBy('name')->get(),
+            'liveActivations' => LicenseFeatureActivation::where('app_code', $app->code)->live()
+                ->selectRaw('feature_key, count(*) as n')->groupBy('feature_key')->pluck('n', 'feature_key'),
         ]);
     }
 
@@ -66,14 +69,27 @@ class AppRouteController extends Controller
         $app = $this->findOrFail($hash);
         $data = $request->validate([
             'pattern' => 'required|string|max:255',
-            'feature_key' => ['required', 'string', 'max:100', 'regex:/^[a-z0-9_\-]+$/'],
             'feature_name' => 'required|string|max:255',
+            // Optional: put this route group under an FLK that already exists (one key, several menus).
+            'feature_id' => 'nullable|integer',
         ]);
 
-        $rule = $this->rules->lock($app->code, $data['pattern'], $data['feature_key'], $data['feature_name'], auth()->id());
-        LicenseLogsAudit::record('route_locked', 'master_app', $app->id, ['new' => ['pattern' => $rule->pattern, 'feature_key' => $data['feature_key']]]);
+        $existing = ! empty($data['feature_id'])
+            ? MasterAppFeature::where('app_code', $app->code)->where('requires_license', true)->find($data['feature_id'])
+            : null;
+        // No key typed by the admin: an FLK belongs to a route group, so its internal key is derived
+        // from the pattern. Existing keys (pds forecast, kpi, ...) are kept because customers hold them.
+        $featureKey = $existing?->feature_key ?? self::keyForPattern($app->code, $data['pattern']);
+        $featureName = $existing?->name ?? $data['feature_name'];
 
-        return back()->with('success', 'Route "'.$data['pattern'].'" dikunci dengan FLK '.$data['feature_key'].'. Client menerapkannya di heartbeat berikutnya.');
+        $rule = $this->rules->lock($app->code, $data['pattern'], $featureKey, $featureName, auth()->id());
+        $feature = MasterAppFeature::where('app_code', $app->code)->where('feature_key', $featureKey)->first();
+        LicenseLogsAudit::record('route_locked', 'master_app', $app->id, ['new' => ['pattern' => $rule->pattern, 'feature_key' => $featureKey]]);
+
+        $flk = $feature?->retrieveFeatureLicenseKey();
+
+        return back()->with('success', 'Menu "'.$featureName.'" ('.$data['pattern'].') dikunci.'
+            .($flk ? ' FLK: '.$flk.'.' : '').' Client menerapkannya di heartbeat berikutnya.');
     }
 
     public function allow(Request $request, string $hash): RedirectResponse
@@ -99,11 +115,22 @@ class AppRouteController extends Controller
     }
 
     /**
-     * A default feature key for a group: "early-warning" → "early_warning".
+     * Internal feature key for a route pattern: "early-warning.*" → "route_early_warning".
+     * Made unique within the app so two patterns never share a key by accident.
      */
-    public static function suggestedKey(string $prefix): string
+    public static function keyForPattern(string $appCode, string $pattern): string
     {
-        return Str::snake(str_replace(['-', '.', '/'], '_', $prefix));
+        $base = 'route_'.trim(preg_replace('/[^a-z0-9]+/', '_', strtolower(str_replace(['uri:', '*'], '', $pattern))), '_');
+        $base = Str::limit($base !== 'route_' ? $base : 'route_root', 90, '');
+        $taken = fn (string $key) => MasterAppFeature::where('app_code', $appCode)->where('feature_key', $key)
+            ->whereNotIn('id', MasterAppFeatureRoute::where('app_code', $appCode)->where('pattern', $pattern)->pluck('master_app_feature_id')->filter())
+            ->exists();
+        $key = $base;
+        for ($i = 2; $taken($key); $i++) {
+            $key = $base.'_'.$i;
+        }
+
+        return $key;
     }
 
     private function findOrFail(string $hash): MasterApp

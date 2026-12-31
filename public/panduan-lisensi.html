@@ -448,7 +448,8 @@ php artisan license:status</div>
     <h2 id="v2-kunci-menu"><span class="badge badge-admin">V2</span> 8. Mengunci Menu dengan FLK</h2>
     <ol class="steps">
       <li>Buka <strong>Apps → [aplikasi] → 🔒 Routes</strong>. Daftar route dikirim otomatis oleh aplikasi saat heartbeat.</li>
-      <li>Cari grup (contoh <code>early-warning</code>), isi feature key + nama menu, klik <strong>🔒 Lisensikan</strong>. FLK dibuat otomatis (lihat/ambil di halaman app).</li>
+      <li>Cari grup (contoh <code>early-warning</code>), isi nama menu (yang tampil di modal FLK), klik <strong>🔒 Lisensikan</strong>. FLK dibuat otomatis, tanpa mengetik feature key. Pilih <em>Pakai FLK: …</em> kalau grup ini ikut FLK yang sudah ada.</li>
+      <li>Di tabel <strong>Menu terkunci &amp; FLK</strong>: klik <em>Lihat</em> untuk menyalin FLK, atur masa aktif (Lifetime / Berjangka), lihat jumlah aktivasi, atau <em>Buat ulang FLK</em> (aktivasi lama dicabut).</li>
       <li>Route yang harus tetap terbuka di dalam grup: buka grupnya lalu klik <strong>Tandai Bebas</strong>.</li>
       <li>Aturan berlaku di aplikasi pada heartbeat berikutnya (paling lama 1 interval). Mengganti nama route di aplikasi tidak membuka kunci, karena route juga dicocokkan dari URI dan controller.</li>
     </ol>

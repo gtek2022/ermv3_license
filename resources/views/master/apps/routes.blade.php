@@ -63,17 +63,47 @@
 
 @if($rules->isNotEmpty())
 <div class="card" style="margin-bottom:1rem;">
-    <div class="card-header"><span class="card-title">Aturan aktif ({{ $rules->count() }})</span></div>
+    <div class="card-header"><span class="card-title">Menu terkunci &amp; FLK ({{ $rules->count() }} aturan)</span></div>
     <div class="card-body" style="padding:0;">
         <table class="rt-table">
-            <tr><th>Pola</th><th>Aksi</th><th>Feature / FLK</th><th>Route tercakup</th><th></th></tr>
+            <tr><th>Route</th><th>Menu</th><th>FLK</th><th>Masa aktif</th><th>Aktivasi</th><th></th></tr>
             @foreach($rules->sortBy('pattern') as $rule)
+            @php $feat = $rule->feature; @endphp
             <tr>
-                <td><code>{{ $rule->pattern }}</code></td>
-                <td>@if($rule->action === 'allow')<span class="pill pill-free">Bebas</span>@else<span class="pill pill-lock">🔒 Dikunci</span>@endif</td>
-                <td>{{ $rule->feature?->name ?? '—' }} @if($rule->feature)<span class="rt-muted">({{ $rule->feature->feature_key }})</span>@endif</td>
-                <td class="rt-muted">{{ count($rule->identities['names'] ?? []) }} nama · {{ count($rule->identities['controllers'] ?? []) }} controller</td>
-                <td style="text-align:right;">
+                <td><code>{{ $rule->pattern }}</code>
+                    <div class="rt-muted" style="font-size:.64rem">{{ count($rule->identities['names'] ?? []) }} route · {{ count($rule->identities['controllers'] ?? []) }} controller</div></td>
+                <td>@if($rule->action === 'allow')<span class="pill pill-free">Bebas</span>@else<span class="pill pill-lock">🔒</span> {{ $feat?->name ?? '—' }}@endif</td>
+                <td>
+                    @if($feat && $rule->action === 'require')
+                        <code class="rt-flk" data-url="{{ route('master.apps.features.retrieve-key', [$hash, $feat->id]) }}">FLK-••••-••••-••••-••••</code>
+                        <button type="button" class="btn btn-secondary btn-sm rt-show-flk" style="font-size:.62rem;padding:.15rem .4rem">Lihat</button>
+                    @else <span class="rt-muted">—</span> @endif
+                </td>
+                <td>
+                    @if($feat && $rule->action === 'require')
+                        @php $dur = $feat->durationForForm(); @endphp
+                        <form method="POST" action="{{ route('master.apps.features.duration', [$hash, $feat->id]) }}" style="display:flex;gap:.25rem;align-items:center;margin:0">
+                            @csrf
+                            <select name="license_validity_mode" style="font-size:.66rem;padding:.15rem;border:1px solid #cbd5e1;border-radius:4px" onchange="this.form.license_duration_amount.disabled=this.value!=='term';this.form.license_duration_unit.disabled=this.value!=='term'">
+                                <option value="lifetime" @selected($feat->isLifetime())>Lifetime</option>
+                                <option value="term" @selected(! $feat->isLifetime())>Berjangka</option>
+                            </select>
+                            <input type="number" min="1" name="license_duration_amount" value="{{ $dur['amount'] }}" @disabled($feat->isLifetime()) style="width:52px;font-size:.66rem;padding:.15rem;border:1px solid #cbd5e1;border-radius:4px">
+                            <select name="license_duration_unit" @disabled($feat->isLifetime()) style="font-size:.66rem;padding:.15rem;border:1px solid #cbd5e1;border-radius:4px">
+                                @foreach(['minutes' => 'menit', 'hours' => 'jam', 'days' => 'hari'] as $u => $l)<option value="{{ $u }}" @selected($dur['unit'] === $u)>{{ $l }}</option>@endforeach
+                            </select>
+                            <button class="btn btn-secondary btn-sm" type="submit" style="font-size:.62rem;padding:.15rem .4rem">Simpan</button>
+                        </form>
+                    @else <span class="rt-muted">—</span> @endif
+                </td>
+                <td>{{ $feat ? ($liveActivations[$feat->feature_key] ?? 0) : '—' }}</td>
+                <td style="text-align:right;white-space:nowrap;">
+                    @if($feat && $rule->action === 'require')
+                    <form method="POST" action="{{ route('master.apps.features.regenerate-key', [$hash, $feat->id]) }}" style="margin:0;display:inline"
+                          data-confirm="Buat FLK baru untuk {{ $feat->name }}? Semua aktivasi FLK lama dicabut dan client harus memasukkan FLK baru." data-confirm-type="danger">
+                        @csrf <button class="btn btn-secondary btn-sm" type="submit">Buat ulang FLK</button>
+                    </form>
+                    @endif
                     <form method="POST" action="{{ route('master.apps.routes.remove', $hash) }}" style="margin:0;"
                           data-confirm="Hapus aturan {{ $rule->pattern }}? Route yang tercakup akan terbuka (kecuali ada aturan lain)." data-confirm-type="danger">
                         @csrf <input type="hidden" name="pattern" value="{{ $rule->pattern }}">
@@ -83,17 +113,14 @@
             </tr>
             @endforeach
         </table>
-        <div style="padding:.6rem 1rem;font-size:.72rem;color:#64748b;">FLK untuk tiap feature bisa diambil / dibuat ulang di halaman
-            <a href="{{ route('master.apps.show', $hash) }}">{{ $app->name }}</a>. Aturan yang lebih spesifik menang: <code>kpi.tender</code> (Bebas) mengalahkan <code>kpi.*</code>.</div>
+        <div style="padding:.6rem 1rem;font-size:.72rem;color:#64748b;">FLK dibuat otomatis saat grup route dikunci. Beberapa grup bisa memakai satu FLK lewat pilihan "Pakai FLK". Aturan yang lebih spesifik menang: <code>kpi.tender</code> (Bebas) mengalahkan <code>kpi.*</code>.</div>
     </div>
 </div>
 @endif
 
 <div class="rt-filter"><input type="search" id="rt-search" placeholder="Cari grup atau route... (contoh: kpi, early-warning)"></div>
 
-<datalist id="rt-features">
-    @foreach($features as $f)<option value="{{ $f->feature_key }}">{{ $f->name }}</option>@endforeach
-</datalist>
+
 
 @foreach($groups as $group)
     @php
@@ -114,8 +141,11 @@
                 <form method="POST" action="{{ route('master.apps.routes.lock', $hash) }}">
                     @csrf
                     <input type="hidden" name="pattern" value="{{ str_starts_with($group['routes']->first()['route']->route_key, 'uri:') ? 'uri:'.$group['prefix'].'*' : $group['prefix'].'.*' }}">
-                    <input name="feature_key" list="rt-features" value="{{ \App\Http\Controllers\Master\AppRouteController::suggestedKey($group['prefix']) }}" style="width:130px" title="Feature key (FLK)">
-                    <input name="feature_name" value="{{ \Illuminate\Support\Str::headline($group['prefix']) }}" style="width:130px" title="Nama menu di modal FLK">
+                    <input name="feature_name" value="{{ \Illuminate\Support\Str::headline($group['prefix']) }}" style="width:150px" title="Nama menu yang tampil di modal FLK">
+                    <select name="feature_id" title="FLK yang dipakai" style="max-width:170px">
+                        <option value="">FLK baru</option>
+                        @foreach($features as $f)<option value="{{ $f->id }}">Pakai FLK: {{ $f->name }}</option>@endforeach
+                    </select>
                     <button class="btn btn-primary btn-sm" type="submit">🔒 Lisensikan</button>
                 </form>
                 @endif
@@ -136,7 +166,7 @@
                     <td><span class="rt-muted">{{ $r->methods }}</span> <code>/{{ $r->uri }}</code></td>
                     <td class="rt-muted" style="max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="{{ $r->controller }}">{{ class_basename(\Illuminate\Support\Str::before((string) $r->controller, '@')) }}{{ str_contains((string) $r->controller, '@') ? '@'.\Illuminate\Support\Str::after($r->controller, '@') : '' }}</td>
                     <td>
-                        @if($m && $m->action === 'require')<span class="pill pill-lock">🔒 {{ $m->feature?->feature_key }}</span>
+                        @if($m && $m->action === 'require')<span class="pill pill-lock">🔒 {{ $m->feature?->name }}</span>
                         @elseif($m)<span class="pill pill-free">Bebas</span>
                         @else<span class="pill pill-open">Gratis</span>@endif
                     </td>
@@ -160,6 +190,15 @@
 @endforeach
 
 <script>
+document.addEventListener('click', function (e) {
+    var btn = e.target.closest('.rt-show-flk'); if (!btn) return;
+    var code = btn.parentElement.querySelector('.rt-flk');
+    fetch(code.dataset.url, {credentials: 'same-origin', headers: {'Accept': 'application/json'}}).then(function (r) { return r.json(); }).then(function (res) {
+        if (!res.success) { alert(res.message || 'FLK tidak dapat diambil.'); return; }
+        code.textContent = res.key; btn.textContent = 'Salin';
+        btn.onclick = function (ev) { ev.stopPropagation(); navigator.clipboard && navigator.clipboard.writeText(res.key); btn.textContent = 'Tersalin'; };
+    });
+});
 document.getElementById('rt-search')?.addEventListener('input', function () {
     var q = this.value.toLowerCase().trim();
     document.querySelectorAll('.rt-group').forEach(function (g) {

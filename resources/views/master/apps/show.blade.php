@@ -74,84 +74,15 @@
         </div>
         <div class="card-body" style="padding:0;">
 
-            {{-- Add feature form --}}
-            <div style="padding:.85rem 1.25rem;border-bottom:1px solid #f1f5f9;background:#f8fafc;">
-                <div style="font-size:.7rem;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:.04em;margin-bottom:.5rem;">
-                    Tambah Feature Baru
+            {{-- FLK dibuat dari route client (Apps → Routes), bukan dengan mengetik feature key. --}}
+            <div style="padding:.85rem 1.25rem;border-bottom:1px solid #f1f5f9;background:#eff6ff;display:flex;gap:.75rem;align-items:center;">
+                <div style="flex:1;font-size:.76rem;color:#1e3a8a;line-height:1.5;">
+                    <strong>FLK sekarang dibuat dari route aplikasi.</strong> Buka halaman Routes, pilih grup menu yang mau dikunci, lalu klik
+                    <em>Lisensikan</em>. FLK, masa aktif, dan aktivasinya dikelola di halaman itu. Daftar di bawah tetap menampilkan feature lama
+                    supaya FLK yang sudah dipegang pelanggan bisa dilihat.
                 </div>
-                <form method="POST" action="{{ route('master.apps.features.store', Hashids::encode($app->id)) }}"
-                    style="display:grid;grid-template-columns:1.5fr 1.5fr 1fr .8fr auto;gap:.5rem;align-items:end;">
-                    @csrf
-                    <div>
-                        <label class="form-label" style="font-size:.62rem;">Feature Key *</label>
-                        <input type="text" name="feature_key" class="form-control @error('feature_key') is-invalid @enderror"
-                            placeholder="export_excel" required style="padding:.4rem .6rem;font-size:.78rem;">
-                    </div>
-                    <div>
-                        <label class="form-label" style="font-size:.62rem;">Nama *</label>
-                        <input type="text" name="name" class="form-control"
-                            placeholder="Export Excel" required style="padding:.4rem .6rem;font-size:.78rem;">
-                    </div>
-                    <div>
-                        <label class="form-label" style="font-size:.62rem;">Kategori</label>
-                        <select name="category" class="form-control" style="padding:.4rem .6rem;font-size:.78rem;">
-                            <option value="core">Core</option>
-                            <option value="premium">Premium</option>
-                            <option value="addon">Addon</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label class="form-label" style="font-size:.62rem;">Masa Aktif</label>
-                        <div style="display:flex;gap:.5rem;align-items:center;">
-                            @php $vMode = old('license_validity_mode', 'lifetime'); @endphp
-                            <label style="display:flex;align-items:center;gap:.2rem;font-size:.68rem;cursor:pointer;white-space:nowrap;">
-                                <input type="radio" name="license_validity_mode" value="lifetime"
-                                    @checked($vMode !== 'term') data-validity-radio style="accent-color:#1a3a6b;">
-                                Lifetime
-                            </label>
-                            <label style="display:flex;align-items:center;gap:.2rem;font-size:.68rem;cursor:pointer;white-space:nowrap;">
-                                <input type="radio" name="license_validity_mode" value="term"
-                                    @checked($vMode === 'term') data-validity-radio style="accent-color:#1a3a6b;">
-                                Berjangka
-                            </label>
-                            {{-- Jumlah + satuan. Satuan menit dipakai untuk demo dan trial singkat;
-                                 sebelumnya masa aktif terpendek yang bisa dibuat adalah 1 hari. --}}
-                            <input type="number" name="license_duration_amount" min="1"
-                                class="form-control @error('license_duration_amount') is-invalid @enderror"
-                                placeholder="jumlah" value="{{ old('license_duration_amount') }}"
-                                @disabled($vMode !== 'term') data-validity-days
-                                style="width:64px;padding:.35rem .4rem;font-size:.75rem;">
-                            <select name="license_duration_unit"
-                                @disabled($vMode !== 'term') data-validity-unit
-                                style="padding:.35rem .4rem;font-size:.75rem;border:1px solid #cbd5e1;border-radius:4px;">
-                                <option value="minutes" @selected(old('license_duration_unit') === 'minutes')>menit</option>
-                                <option value="hours" @selected(old('license_duration_unit') === 'hours')>jam</option>
-                                <option value="days" @selected(old('license_duration_unit', 'days') === 'days')>hari</option>
-                            </select>
-                        </div>
-                        @error('license_duration_amount')
-                            <div style="font-size:.62rem;color:#b91c1c;margin-top:.2rem;">{{ $message }}</div>
-                        @enderror
-                    </div>
-                    <div style="display:flex;flex-direction:column;gap:.35rem;">
-                        <label style="display:flex;align-items:center;gap:.35rem;font-size:.7rem;cursor:pointer;white-space:nowrap;">
-                            <input type="checkbox" name="requires_license" value="1"
-                                style="width:14px;height:14px;accent-color:#1a3a6b;">
-                            Butuh Lisensi
-                        </label>
-                        <button type="submit" class="btn btn-primary btn-sm">+ Tambah</button>
-                    </div>
-                </form>
-                <div style="font-size:.62rem;color:#94a3b8;margin-top:.4rem;">
-                    <strong>Lifetime</strong>: sekali diaktivasi, tidak pernah kedaluwarsa.
-                    <strong>Berjangka</strong>: dihitung sejak instalasi menukarkan FLK — setelah lewat,
-                    modul terkunci kembali di aplikasi client pada heartbeat berikutnya.
-                </div>
-
-                {{-- Kolom hari hanya hidup kalau modenya Berjangka. Dinonaktifkan (bukan hanya
-                     diabaikan) supaya tidak ada angka nyangkut yang terlihat seolah berlaku padahal
-                     pilihannya Lifetime. Field yang disabled tidak ikut terkirim, jadi required_if
-                     tetap yang menjaga sisi server. --}}
+                <a href="{{ route('master.apps.routes.index', Hashids::encode($app->id)) }}" class="btn btn-primary btn-sm">🔒 Kelola di Routes</a>
+            </div>
                 <script>
                 // Menunggu DOM siap: blok ini berada di atas tabel fitur, jadi saat parse berjalan
                 // editor masa aktif per-baris belum ada dan querySelectorAll tidak akan menemukannya.
@@ -191,7 +122,6 @@
                     });
                 });
                 </script>
-            </div>
 
             {{-- Instalasi yang memegang FLK app ini.
                  Muncul supaya instalasi hantu - sisa dari instalasi yang kehilangan uuid-nya karena
