@@ -1,13 +1,17 @@
 <?php
 
+use App\Http\Controllers\Api\PublicKeyController;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\GuideController;
+use App\Http\Controllers\HeartbeatMonitorController;
+use App\Http\Controllers\HeartbeatSetupController;
 use App\Http\Controllers\License\InstallationController;
 use App\Http\Controllers\License\LicenseCompanyController;
 use App\Http\Controllers\Master\AppController;
+use App\Http\Controllers\Master\AppRouteController;
 use App\Http\Controllers\Master\CompanyController;
 use App\Http\Controllers\Master\ConfigController;
-
 use App\Http\Controllers\UserManagementController;
 use Illuminate\Support\Facades\Route;
 
@@ -22,6 +26,9 @@ Route::middleware(['auth'])->group(function () {
     // Dashboard
     Route::get('/', [DashboardController::class, 'index'])->name('home');
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+    Route::get('/dashboard/control-center', [DashboardController::class, 'controlCenter'])->name('dashboard.control-center');
+    Route::get('/dashboard/alerts/{id}', [DashboardController::class, 'alert'])->whereNumber('id')->name('dashboard.alerts.show');
+    Route::post('/dashboard/alerts/{id}/review', [DashboardController::class, 'reviewAlert'])->whereNumber('id')->name('dashboard.alerts.review');
 
     // ── Master: Companies ─────────────────────────────────────────────────────
     Route::prefix('master/companies')->name('master.companies.')->group(function () {
@@ -52,6 +59,10 @@ Route::middleware(['auth'])->group(function () {
         Route::post('/{hash}/features/{featureId}/revoke-installation', [AppController::class, 'revokeFeatureInstallation'])->name('features.revoke-installation');
         Route::post('/{hash}/revoke-installation', [AppController::class, 'revokeInstallation'])->name('revoke-installation');
         Route::delete('/{hash}/installation', [AppController::class, 'deleteInstallation'])->name('delete-installation');
+        Route::get('/{hash}/routes', [AppRouteController::class, 'index'])->name('routes.index');
+        Route::post('/{hash}/routes/lock', [AppRouteController::class, 'lock'])->name('routes.lock');
+        Route::post('/{hash}/routes/allow', [AppRouteController::class, 'allow'])->name('routes.allow');
+        Route::post('/{hash}/routes/remove', [AppRouteController::class, 'remove'])->name('routes.remove');
         // Wildcard show LAST
         Route::get('/{hash}', [AppController::class, 'show'])->name('show');
     });
@@ -105,7 +116,7 @@ Route::middleware(['auth'])->group(function () {
         Route::post('/{hash}/renew', [LicenseCompanyController::class, 'renew'])->name('renew');
         Route::post('/{hash}/adjust-expiry', [LicenseCompanyController::class, 'adjustExpiry'])->name('adjust-expiry');
         Route::get('/{hash}/edit', [LicenseCompanyController::class, 'edit'])->name('edit');
-        Route::put('/{hash}',      [LicenseCompanyController::class, 'update'])->name('update');
+        Route::put('/{hash}', [LicenseCompanyController::class, 'update'])->name('update');
         Route::post('/{hash}/policy', [LicenseCompanyController::class, 'updatePolicy'])->name('policy.update');
         Route::post('/{hash}/features', [LicenseCompanyController::class, 'addFeature'])->name('features.add');
         Route::delete('/{hash}/features/{featureId}', [LicenseCompanyController::class, 'removeFeature'])->name('features.remove');
@@ -137,32 +148,32 @@ Route::middleware(['auth'])->group(function () {
     });
 
     // ── System: Public Key Info ───────────────────────────────────────────────
-    Route::get('/system/public-key', [\App\Http\Controllers\Api\PublicKeyController::class, 'show'])
+    Route::get('/system/public-key', [PublicKeyController::class, 'show'])
         ->name('system.public-key');
 
     // ── System: Heartbeat & Cron Setup Wizard ─────────────────────────────────
-    Route::get('/system/heartbeat-setup', [\App\Http\Controllers\HeartbeatSetupController::class, 'show'])
+    Route::get('/system/heartbeat-setup', [HeartbeatSetupController::class, 'show'])
         ->name('system.heartbeat-setup');
-    Route::get('/system/heartbeat-setup/status', [\App\Http\Controllers\HeartbeatSetupController::class, 'status'])
+    Route::get('/system/heartbeat-setup/status', [HeartbeatSetupController::class, 'status'])
         ->name('system.heartbeat-setup.status');
-    Route::post('/system/heartbeat-setup/install', [\App\Http\Controllers\HeartbeatSetupController::class, 'installCron'])
+    Route::post('/system/heartbeat-setup/install', [HeartbeatSetupController::class, 'installCron'])
         ->name('system.heartbeat-setup.install');
-    Route::post('/system/heartbeat-setup/uninstall', [\App\Http\Controllers\HeartbeatSetupController::class, 'uninstallCron'])
+    Route::post('/system/heartbeat-setup/uninstall', [HeartbeatSetupController::class, 'uninstallCron'])
         ->name('system.heartbeat-setup.uninstall');
-    Route::post('/system/heartbeat-setup/test', [\App\Http\Controllers\HeartbeatSetupController::class, 'test'])
+    Route::post('/system/heartbeat-setup/test', [HeartbeatSetupController::class, 'test'])
         ->name('system.heartbeat-setup.test');
 
     // ── Heartbeat Monitor (central view of all clients) ───────────────────────
-    Route::get('/heartbeat-monitor', [\App\Http\Controllers\HeartbeatMonitorController::class, 'index'])
+    Route::get('/heartbeat-monitor', [HeartbeatMonitorController::class, 'index'])
         ->name('heartbeat.monitor');
-    Route::get('/heartbeat-monitor/data', [\App\Http\Controllers\HeartbeatMonitorController::class, 'data'])
+    Route::get('/heartbeat-monitor/data', [HeartbeatMonitorController::class, 'data'])
         ->name('heartbeat.monitor.data');
-    Route::get('/heartbeat-monitor/logs', [\App\Http\Controllers\HeartbeatMonitorController::class, 'logs'])
+    Route::get('/heartbeat-monitor/logs', [HeartbeatMonitorController::class, 'logs'])
         ->name('heartbeat.monitor.logs');
-    Route::get('/heartbeat-monitor/diagnose/{hash}', [\App\Http\Controllers\HeartbeatMonitorController::class, 'diagnose'])
+    Route::get('/heartbeat-monitor/diagnose/{hash}', [HeartbeatMonitorController::class, 'diagnose'])
         ->name('heartbeat.diagnose');
 
     // ── Guide / Documentation ──────────────────────────────────────────────────
-    Route::get('/guide/lisensi', [\App\Http\Controllers\GuideController::class, 'show'])
+    Route::get('/guide/lisensi', [GuideController::class, 'show'])
         ->name('guide.lisensi');
 });

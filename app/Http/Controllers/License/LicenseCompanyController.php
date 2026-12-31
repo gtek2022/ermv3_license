@@ -4,11 +4,15 @@ namespace App\Http\Controllers\License;
 
 use App\Http\Controllers\Controller;
 use App\Models\LicenseApp;
+use App\Models\LicenseAppFeature;
 use App\Models\LicenseCompany;
+use App\Models\LicenseInstallation;
 use App\Models\LicenseLogsAudit;
 use App\Models\MasterApp;
 use App\Models\MasterCompany;
-use App\Models\MasterConfig;
+use App\Services\CompanyKeyService;
+use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Casts\ArrayObject;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -32,7 +36,7 @@ class LicenseCompanyController extends Controller
     public function create(): View
     {
         $companies = MasterCompany::active()->orderBy('name')->pluck('name', 'id');
-        $apps      = MasterApp::active()->orderBy('name')->get();
+        $apps = MasterApp::active()->orderBy('name')->get();
 
         return view('license.companies.create', compact('companies', 'apps'));
     }
@@ -40,15 +44,15 @@ class LicenseCompanyController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $data = $request->validate([
-            'company_id'        => 'required|integer',
-            'label'             => 'nullable|string|max:255',
-            'is_lifetime'       => 'nullable|boolean',
-            'days'              => 'nullable|integer|min:1|max:36500',
+            'company_id' => 'required|integer',
+            'label' => 'nullable|string|max:255',
+            'is_lifetime' => 'nullable|boolean',
+            'days' => 'nullable|integer|min:1|max:36500',
             'max_installations' => 'required|integer|min:1|max:100',
-            'notes'             => 'nullable|string',
-            'app_codes'         => 'required|array|min:1',
-            'app_codes.*'       => 'string|exists:master_apps,code',
-            'app_max_inst'      => 'nullable|array',
+            'notes' => 'nullable|string',
+            'app_codes' => 'required|array|min:1',
+            'app_codes.*' => 'string|exists:master_apps,code',
+            'app_max_inst' => 'nullable|array',
         ]);
 
         $isLifetime = (bool) ($data['is_lifetime'] ?? false);
@@ -62,21 +66,21 @@ class LicenseCompanyController extends Controller
         $expiresAt = $isLifetime ? null : now()->addDays((int) $data['days']);
 
         // Generate license key
-        $key     = 'LIC-' . strtoupper(Str::random(4)) . '-' . strtoupper(Str::random(4))
-                 . '-' . strtoupper(Str::random(4)) . '-' . strtoupper(Str::random(4));
+        $key = 'LIC-'.strtoupper(Str::random(4)).'-'.strtoupper(Str::random(4))
+                 .'-'.strtoupper(Str::random(4)).'-'.strtoupper(Str::random(4));
         $keyHash = LicenseCompany::hashKey($key);
 
         $license = LicenseCompany::create([
-            'company_id'        => $data['company_id'],
-            'license_key'       => $key,
-            'license_key_hash'  => $keyHash,
-            'label'             => $data['label'] ?? null,
-            'status'            => 'active',
-            'activated_at'      => now(),
-            'expires_at'        => $expiresAt,
+            'company_id' => $data['company_id'],
+            'license_key' => $key,
+            'license_key_hash' => $keyHash,
+            'label' => $data['label'] ?? null,
+            'status' => 'active',
+            'activated_at' => now(),
+            'expires_at' => $expiresAt,
             'max_installations' => (int) $data['max_installations'],
-            'notes'             => $data['notes'] ?? null,
-            'created_by'        => auth()->id(),
+            'notes' => $data['notes'] ?? null,
+            'created_by' => auth()->id(),
         ]);
 
         // Create license_apps entries
@@ -84,19 +88,19 @@ class LicenseCompanyController extends Controller
             $maxInst = (int) ($data['app_max_inst'][$appCode] ?? $data['max_installations']);
             LicenseApp::create([
                 'license_company_id' => $license->id,
-                'app_code'           => $appCode,
-                'status'             => 'active',
-                'valid_from'         => now(),
-                'valid_until'        => $expiresAt,
-                'max_installations'  => $maxInst,
-                'created_by'        => auth()->id(),
+                'app_code' => $appCode,
+                'status' => 'active',
+                'valid_from' => now(),
+                'valid_until' => $expiresAt,
+                'max_installations' => $maxInst,
+                'created_by' => auth()->id(),
             ]);
         }
 
         LicenseLogsAudit::record('activated', 'license_company', $license->id, [
             'new' => [
-                'key'      => substr($key, 0, 8) . '...',
-                'apps'     => $data['app_codes'],
+                'key' => substr($key, 0, 8).'...',
+                'apps' => $data['app_codes'],
                 'lifetime' => $isLifetime,
             ],
         ]);
@@ -106,7 +110,7 @@ class LicenseCompanyController extends Controller
         try {
             $this->syncToPackageLicense($license, $key);
         } catch (\Throwable $e) {
-            \Log::error('Failed to sync new license to package License: ' . $e->getMessage());
+            \Log::error('Failed to sync new license to package License: '.$e->getMessage());
         }
 
         return redirect()->route('license.companies.show', Hashids::encode($license->id))
@@ -141,10 +145,11 @@ class LicenseCompanyController extends Controller
                 $pkg->update(['status' => 'suspended']);
             }
         } catch (\Throwable $e) {
-            \Log::warning('Failed to sync suspend to package License: ' . $e->getMessage());
+            \Log::warning('Failed to sync suspend to package License: '.$e->getMessage());
         }
 
         LicenseLogsAudit::record('suspended', 'license_company', $license->id);
+
         return back()->with('success', 'License suspended.');
     }
 
@@ -160,10 +165,11 @@ class LicenseCompanyController extends Controller
                 $pkg->update(['status' => 'active']);
             }
         } catch (\Throwable $e) {
-            \Log::warning('Failed to sync reinstate to package License: ' . $e->getMessage());
+            \Log::warning('Failed to sync reinstate to package License: '.$e->getMessage());
         }
 
         LicenseLogsAudit::record('activated', 'license_company', $license->id);
+
         return back()->with('success', 'License reinstated. Client will resume on next heartbeat.');
     }
 
@@ -192,14 +198,14 @@ class LicenseCompanyController extends Controller
                 $revokedCount = $pkg->usages()->delete();
             }
         } catch (\Throwable $e) {
-            \Log::warning('Failed to sync cancel to package License: ' . $e->getMessage());
+            \Log::warning('Failed to sync cancel to package License: '.$e->getMessage());
         }
 
         // Also mark our LicenseInstallation rows as revoked (audit trail kept)
         foreach ($license->activeInstallations as $installation) {
             $installation->update([
-                'status'        => 'revoked',
-                'revoked_at'    => now(),
+                'status' => 'revoked',
+                'revoked_at' => now(),
                 'revoke_reason' => 'license_cancelled',
             ]);
         }
@@ -218,7 +224,7 @@ class LicenseCompanyController extends Controller
 
     public function renew(Request $request, string $hash): RedirectResponse
     {
-        $data    = $request->validate(['days' => 'required|integer|min:1|max:3650']);
+        $data = $request->validate(['days' => 'required|integer|min:1|max:3650']);
         $license = $this->findOrFail($hash);
 
         $newExpiry = ($license->expires_at && $license->expires_at->isFuture())
@@ -227,7 +233,7 @@ class LicenseCompanyController extends Controller
 
         $license->update([
             'expires_at' => $newExpiry,
-            'status'     => 'active',
+            'status' => 'active',
             'updated_by' => auth()->id(),
         ]);
 
@@ -239,7 +245,7 @@ class LicenseCompanyController extends Controller
             'days_added' => (int) $data['days'],
         ]);
 
-        return back()->with('success', 'License renewed until ' . $newExpiry->format('d M Y') . '.');
+        return back()->with('success', 'License renewed until '.$newExpiry->format('d M Y').'.');
     }
 
     /**
@@ -254,14 +260,14 @@ class LicenseCompanyController extends Controller
     public function adjustExpiry(Request $request, string $hash): RedirectResponse
     {
         $data = $request->validate([
-            'mode'       => 'required|string|in:lifetime,set_date,add_days',
+            'mode' => 'required|string|in:lifetime,set_date,add_days',
             'expires_at' => 'nullable|date',
-            'days'       => 'nullable|integer|min:-36500|max:36500',
-            'reason'     => 'nullable|string|max:500',
+            'days' => 'nullable|integer|min:-36500|max:36500',
+            'reason' => 'nullable|string|max:500',
         ]);
 
         $license = $this->findOrFail($hash);
-        $old     = $license->expires_at;
+        $old = $license->expires_at;
 
         switch ($data['mode']) {
             case 'lifetime':
@@ -272,7 +278,7 @@ class LicenseCompanyController extends Controller
                 if (empty($data['expires_at'])) {
                     return back()->withErrors(['expires_at' => 'Tanggal expires wajib diisi.'])->withInput();
                 }
-                $newExpiry = \Carbon\Carbon::parse($data['expires_at'])->endOfDay();
+                $newExpiry = Carbon::parse($data['expires_at'])->endOfDay();
                 break;
 
             case 'add_days':
@@ -294,7 +300,7 @@ class LicenseCompanyController extends Controller
         $license->update([
             'expires_at' => $newExpiry,
             // Re-activate kalau dulunya expired tapi sekarang valid lagi
-            'status'     => $newExpiry === null || $newExpiry->isFuture() ? 'active' : $license->status,
+            'status' => $newExpiry === null || $newExpiry->isFuture() ? 'active' : $license->status,
             'updated_by' => auth()->id(),
         ]);
 
@@ -307,22 +313,22 @@ class LicenseCompanyController extends Controller
                 $pkgLicense->update(['expires_at' => $newExpiry]);
             }
         } catch (\Throwable $e) {
-            \Log::warning('Failed to sync expires_at to package License: ' . $e->getMessage());
+            \Log::warning('Failed to sync expires_at to package License: '.$e->getMessage());
         }
 
         LicenseLogsAudit::record('expiry_adjusted', 'license_company', $license->id, [
-            'mode'   => $data['mode'],
-            'old'    => ['expires_at' => $old?->toIso8601String()],
-            'new'    => ['expires_at' => $newExpiry?->toIso8601String() ?? 'lifetime'],
+            'mode' => $data['mode'],
+            'old' => ['expires_at' => $old?->toIso8601String()],
+            'new' => ['expires_at' => $newExpiry?->toIso8601String() ?? 'lifetime'],
             'reason' => $data['reason'] ?? null,
         ]);
 
         $msg = match ($data['mode']) {
             'lifetime' => 'License berhasil diubah menjadi LIFETIME (tidak akan expired).',
-            'set_date' => 'Expiry diset ke ' . $newExpiry->format('d M Y') . '.',
+            'set_date' => 'Expiry diset ke '.$newExpiry->format('d M Y').'.',
             'add_days' => ($data['days'] > 0)
-                ? 'Diperpanjang ' . $data['days'] . ' hari → ' . $newExpiry->format('d M Y') . '.'
-                : 'Dikurangi ' . abs($data['days']) . ' hari → ' . $newExpiry->format('d M Y') . '.',
+                ? 'Diperpanjang '.$data['days'].' hari → '.$newExpiry->format('d M Y').'.'
+                : 'Dikurangi '.abs($data['days']).' hari → '.$newExpiry->format('d M Y').'.',
         };
 
         return back()->with('success', $msg);
@@ -355,20 +361,20 @@ class LicenseCompanyController extends Controller
     public function update(Request $request, string $hash): RedirectResponse
     {
         $data = $request->validate([
-            'label'             => 'nullable|string|max:255',
-            'notes'             => 'nullable|string|max:5000',
+            'label' => 'nullable|string|max:255',
+            'notes' => 'nullable|string|max:5000',
             'max_installations' => 'required|integer|min:1|max:100',
         ]);
 
         $license = $this->findOrFail($hash);
-        $oldMax  = $license->max_installations;
-        $newMax  = (int) $data['max_installations'];
+        $oldMax = $license->max_installations;
+        $newMax = (int) $data['max_installations'];
 
         $license->update([
-            'label'             => $data['label'] ?? null,
-            'notes'             => $data['notes'] ?? null,
+            'label' => $data['label'] ?? null,
+            'notes' => $data['notes'] ?? null,
             'max_installations' => $newMax,
-            'updated_by'        => auth()->id(),
+            'updated_by' => auth()->id(),
         ]);
 
         // Sync max_usages ke package License juga supaya enforce di activate endpoint
@@ -378,7 +384,7 @@ class LicenseCompanyController extends Controller
                 $pkgLicense->update(['max_usages' => $newMax]);
             }
         } catch (\Throwable $e) {
-            \Log::warning('Failed to sync max_usages to package License: ' . $e->getMessage());
+            \Log::warning('Failed to sync max_usages to package License: '.$e->getMessage());
         }
 
         // Sync max_installations ke license_apps juga
@@ -386,8 +392,8 @@ class LicenseCompanyController extends Controller
 
         LicenseLogsAudit::record('updated', 'license_company', $license->id, [
             'changes' => [
-                'label'             => $license->getOriginal('label') !== $data['label'],
-                'notes'             => $license->getOriginal('notes') !== $data['notes'],
+                'label' => $license->getOriginal('label') !== $data['label'],
+                'notes' => $license->getOriginal('notes') !== $data['notes'],
                 'max_installations' => $oldMax !== $newMax ? "$oldMax → $newMax" : null,
             ],
         ]);
@@ -407,7 +413,10 @@ class LicenseCompanyController extends Controller
     {
         $data = $request->validate([
             'heartbeat_tolerance' => 'required|integer|min:1|max:20',
-            'warning_days'        => 'required|integer|min:1|max:30',
+            'warning_days' => 'required|integer|min:1|max:30',
+            'heartbeat_interval_minutes' => 'nullable|integer|min:1|max:1440',
+            'legacy_client_action' => 'nullable|in:dashboard,warning,enforce',
+            'legacy_client_deadline' => 'nullable|date',
         ]);
 
         $license = $this->findOrFail($hash);
@@ -415,12 +424,16 @@ class LicenseCompanyController extends Controller
         // 1. Simpan policy ke license_companies.meta supaya admin UI bisa
         //    menampilkan kembali nilai yang sudah diset.
         $meta = (array) ($license->meta ?? []);
-        $meta['policy'] = [
+        $meta['policy'] = array_filter([
             'heartbeat_tolerance' => (int) $data['heartbeat_tolerance'],
-            'warning_days'        => (int) $data['warning_days'],
-        ];
+            'warning_days' => (int) $data['warning_days'],
+            // Seconds, the unit HeartbeatPolicyResolver reads. Absent = global interval.
+            'heartbeat_interval' => ! empty($data['heartbeat_interval_minutes']) ? (int) $data['heartbeat_interval_minutes'] * 60 : null,
+            'legacy_client_action' => $data['legacy_client_action'] ?? null,
+            'legacy_client_deadline' => ! empty($data['legacy_client_deadline']) ? \Illuminate\Support\Carbon::parse($data['legacy_client_deadline'])->startOfDay()->toIso8601String() : null,
+        ], fn ($v) => $v !== null);
         $license->update([
-            'meta'       => $meta,
+            'meta' => $meta,
             'updated_by' => auth()->id(),
         ]);
 
@@ -434,7 +447,7 @@ class LicenseCompanyController extends Controller
                 $pkg->update(['meta' => $pkgMeta]);
             }
         } catch (\Throwable $e) {
-            \Log::warning('Failed to sync policy to package License: ' . $e->getMessage());
+            \Log::warning('Failed to sync policy to package License: '.$e->getMessage());
         }
 
         LicenseLogsAudit::record('policy_updated', 'license_company', $license->id, [
@@ -443,7 +456,7 @@ class LicenseCompanyController extends Controller
 
         return back()->with('success',
             "Policy disimpan: tolerance={$data['heartbeat_tolerance']}, warning_days={$data['warning_days']}. "
-            . 'Client akan menerapkan policy baru pada heartbeat berikutnya.'
+            .'Client akan menerapkan policy baru pada heartbeat berikutnya.'
         );
     }
 
@@ -456,11 +469,11 @@ class LicenseCompanyController extends Controller
 
         $data = $request->validate([
             'license_app_id' => 'required|integer',
-            'feature_key'    => 'required|string|max:100',
-            'valid_until'    => 'nullable|date',
+            'feature_key' => 'required|string|max:100',
+            'valid_until' => 'nullable|date',
         ]);
 
-        $licenseApp = \App\Models\LicenseApp::where('id', $data['license_app_id'])
+        $licenseApp = LicenseApp::where('id', $data['license_app_id'])
             ->where('license_company_id', $licenseCompany->id)
             ->firstOrFail();
 
@@ -476,7 +489,7 @@ class LicenseCompanyController extends Controller
          *
          * Menolak hanya kalau memang sudah aktif, karena di situ tidak ada yang perlu dikerjakan.
          */
-        $existing = \App\Models\LicenseAppFeature::where('license_app_id', $licenseApp->id)
+        $existing = LicenseAppFeature::where('license_app_id', $licenseApp->id)
             ->where('feature_key', $data['feature_key'])
             ->first();
 
@@ -488,32 +501,32 @@ class LicenseCompanyController extends Controller
             $previousStatus = $existing->status;
 
             $existing->update([
-                'status'      => 'active',
+                'status' => 'active',
                 'valid_until' => $data['valid_until'] ?? $existing->valid_until,
             ]);
 
             LicenseLogsAudit::record('feature_reinstated', 'license_app', $licenseApp->id, [
                 'previous' => ['feature_key' => $existing->feature_key, 'status' => $previousStatus],
-                'new'      => ['feature_key' => $existing->feature_key, 'status' => 'active'],
+                'new' => ['feature_key' => $existing->feature_key, 'status' => 'active'],
             ]);
 
-            return back()->with('success', 'Feature "' . $data['feature_key'] . '" diaktifkan kembali (sebelumnya ' . $previousStatus . ').');
+            return back()->with('success', 'Feature "'.$data['feature_key'].'" diaktifkan kembali (sebelumnya '.$previousStatus.').');
         }
 
-        \App\Models\LicenseAppFeature::create([
+        LicenseAppFeature::create([
             'license_app_id' => $licenseApp->id,
-            'app_code'       => $licenseApp->app_code,
-            'feature_key'    => $data['feature_key'],
-            'status'         => 'active',
-            'valid_until'    => $data['valid_until'] ?? null,
-            'created_by'     => auth()->id(),
+            'app_code' => $licenseApp->app_code,
+            'feature_key' => $data['feature_key'],
+            'status' => 'active',
+            'valid_until' => $data['valid_until'] ?? null,
+            'created_by' => auth()->id(),
         ]);
 
         LicenseLogsAudit::record('feature_added', 'license_app', $licenseApp->id, [
             'new' => ['feature_key' => $data['feature_key']],
         ]);
 
-        return back()->with('success', 'Feature "' . $data['feature_key'] . '" added to license.');
+        return back()->with('success', 'Feature "'.$data['feature_key'].'" added to license.');
     }
 
     /**
@@ -523,10 +536,10 @@ class LicenseCompanyController extends Controller
     {
         $licenseCompany = $this->findOrFail($hash);
 
-        $feature = \App\Models\LicenseAppFeature::findOrFail($featureId);
+        $feature = LicenseAppFeature::findOrFail($featureId);
 
         // Verify it belongs to this license
-        $licenseApp = \App\Models\LicenseApp::where('id', $feature->license_app_id)
+        $licenseApp = LicenseApp::where('id', $feature->license_app_id)
             ->where('license_company_id', $licenseCompany->id)
             ->firstOrFail();
 
@@ -550,7 +563,7 @@ class LicenseCompanyController extends Controller
          */
         $feature->update(['status' => 'revoked']);
 
-        return back()->with('success', 'Fitur "' . $feature->feature_key . '" dicabut dari lisensi — modul terkunci di client pada sync berikutnya.');
+        return back()->with('success', 'Fitur "'.$feature->feature_key.'" dicabut dari lisensi — modul terkunci di client pada sync berikutnya.');
     }
 
     /**
@@ -560,32 +573,32 @@ class LicenseCompanyController extends Controller
     {
         $licenseCompany = $this->findOrFail($hash);
 
-        $feature = \App\Models\LicenseAppFeature::findOrFail($featureId);
+        $feature = LicenseAppFeature::findOrFail($featureId);
 
-        \App\Models\LicenseApp::where('id', $feature->license_app_id)
+        LicenseApp::where('id', $feature->license_app_id)
             ->where('license_company_id', $licenseCompany->id)
             ->firstOrFail();
 
         $newStatus = $feature->status === 'active' ? 'suspended' : 'active';
         $feature->update(['status' => $newStatus]);
 
-        return back()->with('success', 'Feature ' . $newStatus . '.');
+        return back()->with('success', 'Feature '.$newStatus.'.');
     }
 
     /**
      * Return the company's public key info for this license.
      */
-    public function publicKey(string $hash): \Illuminate\Http\JsonResponse
+    public function publicKey(string $hash): JsonResponse
     {
         $license = $this->findOrFail($hash);
-        $company = \App\Models\MasterCompany::find($license->company_id);
+        $company = MasterCompany::find($license->company_id);
 
         if (! $company) {
             return response()->json(['success' => false, 'message' => 'Company tidak ditemukan.'], 404);
         }
 
-        $keyService = app(\App\Services\CompanyKeyService::class);
-        $info       = $keyService->getPublicKeyInfo($company);
+        $keyService = app(CompanyKeyService::class);
+        $info = $keyService->getPublicKeyInfo($company);
 
         return response()->json(['success' => true, 'data' => $info, 'company' => $company->name]);
     }
@@ -652,10 +665,10 @@ class LicenseCompanyController extends Controller
         $encryptedKey = encrypt($plainKey);
 
         $meta = [
-            'product'        => 'license_company',
+            'product' => 'license_company',
             'license_company_id' => $licenseCompany->id,
-            'company_name'   => $licenseCompany->company?->name,
-            'encrypted_key'  => $encryptedKey,
+            'company_name' => $licenseCompany->company?->name,
+            'encrypted_key' => $encryptedKey,
         ];
 
         if ($pkgLicense) {
@@ -671,22 +684,22 @@ class LicenseCompanyController extends Controller
             $meta['previous_key_hashes'] = $prev;
 
             $pkgLicense->update([
-                'key_hash'    => $newKeyHash,
-                'status'      => $licenseCompany->status === 'active' ? 'active' : 'suspended',
+                'key_hash' => $newKeyHash,
+                'status' => $licenseCompany->status === 'active' ? 'active' : 'suspended',
                 'activated_at' => $licenseCompany->activated_at,
-                'expires_at'  => $licenseCompany->expires_at,
-                'max_usages'  => $licenseCompany->max_installations,
-                'meta'        => array_merge($existingMeta, $meta),
+                'expires_at' => $licenseCompany->expires_at,
+                'max_usages' => $licenseCompany->max_installations,
+                'meta' => array_merge($existingMeta, $meta),
             ]);
         } else {
             // Create new package License row
             $pkgLicense = License::create([
-                'key_hash'     => $newKeyHash,
-                'status'       => $licenseCompany->status === 'active' ? 'active' : 'suspended',
+                'key_hash' => $newKeyHash,
+                'status' => $licenseCompany->status === 'active' ? 'active' : 'suspended',
                 'activated_at' => $licenseCompany->activated_at,
-                'expires_at'   => $licenseCompany->expires_at,
-                'max_usages'   => $licenseCompany->max_installations,
-                'meta'         => $meta,
+                'expires_at' => $licenseCompany->expires_at,
+                'max_usages' => $licenseCompany->max_installations,
+                'meta' => $meta,
             ]);
         }
 
@@ -705,7 +718,7 @@ class LicenseCompanyController extends Controller
         if (is_array($meta)) {
             return $meta;
         }
-        if ($meta instanceof \Illuminate\Database\Eloquent\Casts\ArrayObject) {
+        if ($meta instanceof ArrayObject) {
             return $meta->toArray();
         }
         if (is_object($meta) && method_exists($meta, 'toArray')) {
@@ -713,8 +726,10 @@ class LicenseCompanyController extends Controller
         }
         if (is_string($meta)) {
             $decoded = json_decode($meta, true);
+
             return is_array($decoded) ? $decoded : [];
         }
+
         return [];
     }
 
@@ -757,14 +772,14 @@ class LicenseCompanyController extends Controller
         }
 
         // ── Step 2: Generate a new key ────────────────────────────────────
-        $newKey = 'LIC-' . strtoupper(Str::random(4)) . '-' . strtoupper(Str::random(4))
-                . '-' . strtoupper(Str::random(4)) . '-' . strtoupper(Str::random(4));
+        $newKey = 'LIC-'.strtoupper(Str::random(4)).'-'.strtoupper(Str::random(4))
+                .'-'.strtoupper(Str::random(4)).'-'.strtoupper(Str::random(4));
         $newKeyHash = LicenseCompany::hashKey($newKey);
 
         $licenseCompany->update([
-            'license_key'      => $newKey,
+            'license_key' => $newKey,
             'license_key_hash' => $newKeyHash,
-            'updated_by'       => auth()->id(),
+            'updated_by' => auth()->id(),
         ]);
 
         // ── Step 3: Sync to package's `licenses` table ─────────────────────
@@ -772,12 +787,12 @@ class LicenseCompanyController extends Controller
         try {
             $this->syncToPackageLicense($licenseCompany, $newKey, $oldKeyHash);
         } catch (\Throwable $e) {
-            \Log::error('Failed to sync regenerated key to package License: ' . $e->getMessage());
+            \Log::error('Failed to sync regenerated key to package License: '.$e->getMessage());
         }
 
         LicenseLogsAudit::record('key_regenerated', 'license_company', $licenseCompany->id, [
-            'reason'           => $request->input('reason', 'Key regenerated by admin'),
-            'revoked_usages'   => $revokedCount,
+            'reason' => $request->input('reason', 'Key regenerated by admin'),
+            'revoked_usages' => $revokedCount,
         ]);
 
         $msg = 'Kunci lisensi berhasil di-generate ulang.';
@@ -795,6 +810,7 @@ class LicenseCompanyController extends Controller
     {
         $ids = Hashids::decode($hash);
         abort_if(empty($ids), 404);
+
         return LicenseCompany::findOrFail($ids[0]);
     }
 
@@ -837,9 +853,9 @@ class LicenseCompanyController extends Controller
 
         LicenseLogsAudit::record('deleted', 'license_company', $license->id, [
             'previous' => [
-                'company'    => $license->company?->name,
-                'label'      => $license->label,
-                'status'     => $license->status,
+                'company' => $license->company?->name,
+                'label' => $license->label,
+                'status' => $license->status,
                 'expires_at' => $license->expires_at?->toDateString(),
                 'revoked_usages' => $revokedCount,
             ],
@@ -903,13 +919,13 @@ class LicenseCompanyController extends Controller
         $usage->delete(); // hard delete to free unique-index slot
 
         // Also revoke our installation row by fingerprint
-        \App\Models\LicenseInstallation::where('license_company_id', $licenseCompany->id)
+        LicenseInstallation::where('license_company_id', $licenseCompany->id)
             ->where('fingerprint', $fingerprint)
             ->where('status', 'active')
             ->update(['status' => 'revoked', 'revoked_at' => now(), 'revoke_reason' => 'admin_revoked']);
 
         LicenseLogsAudit::record('usage_revoked', 'license_company', $licenseCompany->id, [
-            'previous' => ['usage_id' => $usageId, 'fingerprint' => substr($usage->usage_fingerprint, 0, 16) . '...'],
+            'previous' => ['usage_id' => $usageId, 'fingerprint' => substr($usage->usage_fingerprint, 0, 16).'...'],
         ]);
 
         return back()->with('success', 'Usage berhasil di-revoke.');
@@ -944,14 +960,14 @@ class LicenseCompanyController extends Controller
         $usage->delete();
 
         // Also delete (not revoke) our installation row — this site is gone, not just deactivated
-        \App\Models\LicenseInstallation::where('license_company_id', $licenseCompany->id)
+        LicenseInstallation::where('license_company_id', $licenseCompany->id)
             ->where('fingerprint', $fingerprint)
             ->delete();
 
         LicenseLogsAudit::record('usage_deleted', 'license_company', $licenseCompany->id, [
-            'previous' => ['usage_id' => $usageId, 'domain' => $domain, 'fingerprint' => substr($fingerprint, 0, 16) . '...'],
+            'previous' => ['usage_id' => $usageId, 'domain' => $domain, 'fingerprint' => substr($fingerprint, 0, 16).'...'],
         ]);
 
-        return back()->with('success', 'Instalasi "' . $domain . '" dihapus — slot dikembalikan.');
+        return back()->with('success', 'Instalasi "'.$domain.'" dihapus — slot dikembalikan.');
     }
 }

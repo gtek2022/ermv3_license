@@ -15,6 +15,7 @@
         <div class="card-header">
             <span class="card-title">App Info</span>
             <div style="display:flex;gap:.5rem;">
+                <a href="{{ route('master.apps.routes.index', Hashids::encode($app->id)) }}" class="btn btn-primary btn-sm">🔒 Routes</a>
                 <a href="{{ route('master.apps.edit', Hashids::encode($app->id)) }}" class="btn btn-secondary btn-sm">Edit</a>
                 <form method="POST" action="{{ route('master.apps.destroy', Hashids::encode($app->id)) }}"
                       data-confirm="Hapus app {{ $app->name }}? Semua feature ikut terhapus. Akan diblok kalau ada lisensi/aktivasi aktif."

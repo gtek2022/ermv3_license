@@ -7,15 +7,19 @@ use App\Models\LicenseInstallation;
 use App\Models\LicenseLogsHeartbeat;
 use App\Models\LicenseLogsSuspicious;
 use App\Models\MasterCompany;
+use App\Services\Licensing\HeartbeatPolicyResolver;
+use App\Services\Licensing\InstallationOverview;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Collection;
 use Illuminate\View\View;
 
 class DashboardController extends Controller
 {
     public function index(): View
     {
-        $totalLicenses    = LicenseCompany::count();
-        $activeLicenses   = LicenseCompany::where('status', 'active')->count();
-        $expiredLicenses  = LicenseCompany::where('status', 'expired')->count();
+        $totalLicenses = LicenseCompany::count();
+        $activeLicenses = LicenseCompany::where('status', 'active')->count();
+        $expiredLicenses = LicenseCompany::where('status', 'expired')->count();
         $suspendedLicenses = LicenseCompany::where('status', 'suspended')->count();
 
         // Licenses expiring in next 30 days (alert metric)
@@ -25,22 +29,22 @@ class DashboardController extends Controller
             ->count();
 
         $stats = [
-            'total_companies'       => MasterCompany::count(),
-            'total_licenses'        => $totalLicenses,
-            'active_licenses'       => $activeLicenses,
-            'expired_licenses'      => $expiredLicenses,
-            'suspended_licenses'    => $suspendedLicenses,
-            'expiring_in_30'        => $expiringIn30,
-            'total_installations'   => LicenseInstallation::count(),
-            'active_installations'  => LicenseInstallation::where('status', 'active')->count(),
+            'total_companies' => MasterCompany::count(),
+            'total_licenses' => $totalLicenses,
+            'active_licenses' => $activeLicenses,
+            'expired_licenses' => $expiredLicenses,
+            'suspended_licenses' => $suspendedLicenses,
+            'expiring_in_30' => $expiringIn30,
+            'total_installations' => LicenseInstallation::count(),
+            'active_installations' => LicenseInstallation::where('status', 'active')->count(),
             'unreviewed_suspicious' => LicenseLogsSuspicious::where('is_reviewed', false)->count(),
-            'heartbeats_last_24h'   => LicenseLogsHeartbeat::where('heartbeat_at', '>=', now()->subDay())->count(),
+            'heartbeats_last_24h' => LicenseLogsHeartbeat::where('heartbeat_at', '>=', now()->subDay())->count(),
         ];
 
         // Heartbeat interval (config-driven) so dashboard can compute countdown.
         // Resolved centrally: the setting lives under two config keys and reading only
         // one of them made this countdown disagree with what clients were actually told.
-        $heartbeatInterval = app(\App\Services\Licensing\HeartbeatPolicyResolver::class)->globalInterval();
+        $heartbeatInterval = app(HeartbeatPolicyResolver::class)->globalInterval();
 
         // Recent heartbeats with countdown to next expected ping.
         //
@@ -54,14 +58,15 @@ class DashboardController extends Controller
             ->orderByDesc('last_heartbeat_at')
             ->limit(8)
             ->get()
-            ->map(function ($inst) use ($heartbeatInterval) {
-                $nextExpected     = $inst->last_heartbeat_at?->copy()->addSeconds($heartbeatInterval);
+            ->map(function ($inst) {
+                $heartbeatInterval = app(HeartbeatPolicyResolver::class)->intervalFor($inst->licenseCompany);
+                $nextExpected = $inst->last_heartbeat_at?->copy()->addSeconds($heartbeatInterval);
                 $secondsUntilNext = $nextExpected ? (int) now()->diffInSeconds($nextExpected, false) : null;
-                $isStale          = $secondsUntilNext !== null && $secondsUntilNext < -((int) ($heartbeatInterval * 0.5));
+                $isStale = $secondsUntilNext !== null && $secondsUntilNext < -((int) ($heartbeatInterval * 0.5));
 
-                $inst->next_expected_at   = $nextExpected;
+                $inst->next_expected_at = $nextExpected;
                 $inst->seconds_until_next = $secondsUntilNext;
-                $inst->is_stale           = $isStale;
+                $inst->is_stale = $isStale;
 
                 return $inst;
             });
@@ -77,7 +82,7 @@ class DashboardController extends Controller
         $upcomingRenewals = LicenseCompany::with('company')
             ->whereNotNull('expires_at')
             ->whereIn('status', ['active', 'expired'])
-            ->orderByRaw('CASE WHEN expires_at < NOW() THEN 1 ELSE 0 END, expires_at ASC')
+            ->orderByRaw('CASE WHEN expires_at < ? THEN 1 ELSE 0 END, expires_at ASC', [now()])
             ->limit(5)
             ->get()
             ->map(function ($lic) {
@@ -105,13 +110,70 @@ class DashboardController extends Controller
             ->limit(6)
             ->get();
 
-        return view('dashboard', compact(
+        return view('dashboard', array_merge(compact(
             'stats',
             'recentHeartbeats',
             'suspiciousEvents',
             'upcomingRenewals',
             'recentActivity',
             'heartbeatInterval'
-        ));
+        ), $this->controlCenterData()));
+    }
+
+    /**
+     * The control-center panel alone, for the 30-second refresh on the dashboard.
+     */
+    public function controlCenter(): View
+    {
+        return view('partials.control-center', $this->controlCenterData());
+    }
+
+    /**
+     * Mark one alert as reviewed from the dashboard.
+     */
+    public function reviewAlert(int $id): JsonResponse
+    {
+        $alert = LicenseLogsSuspicious::findOrFail($id);
+        $alert->update(['is_reviewed' => true, 'reviewed_by' => auth()->id(), 'reviewed_at' => now()]);
+
+        return response()->json(['success' => true, 'remaining' => LicenseLogsSuspicious::where('is_reviewed', false)->count()]);
+    }
+
+    /**
+     * One alert with its details, for the side panel.
+     */
+    public function alert(int $id): JsonResponse
+    {
+        $alert = LicenseLogsSuspicious::findOrFail($id);
+        $overview = app(InstallationOverview::class);
+
+        return response()->json([
+            'id' => $alert->id,
+            'event' => $alert->event_type,
+            'label' => $overview->eventLabel($alert->event_type),
+            'severity' => $alert->severity,
+            'app_code' => $alert->app_code,
+            'domain' => $alert->domain,
+            'ip' => $alert->ip_address,
+            'installation_uuid' => $alert->installation_uuid,
+            'fingerprint' => $alert->received_fingerprint,
+            'occurred_at' => $alert->occurred_at?->toIso8601String(),
+            'details' => json_decode((string) $alert->details, true) ?: $alert->details,
+        ]);
+    }
+
+    /**
+     * @return array{installations: Collection, ccCounts: array<string, int>, ccActions: list<array<string, mixed>>}
+     */
+    private function controlCenterData(): array
+    {
+        $overview = app(InstallationOverview::class);
+        $installations = $overview->installations();
+
+        return [
+            'installations' => $installations,
+            'ccCounts' => $overview->counts($installations),
+            'ccActions' => $overview->actions($installations),
+        ];
     }
 }

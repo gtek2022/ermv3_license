@@ -145,6 +145,10 @@
                 $tolerance = $policy['heartbeat_tolerance'] ?? 3;
                 $warnDays  = $policy['warning_days'] ?? 3;
                 $hasOverride = isset($license->meta['policy']);
+                $resolved = app(\App\Services\Licensing\LicensePolicyResolver::class)->policyFor($license);
+                $intervalMinutes = isset($policy['heartbeat_interval']) ? (int) ($policy['heartbeat_interval'] / 60) : null;
+                $legacyAction = $policy['legacy_client_action'] ?? '';
+                $legacyDeadline = $policy['legacy_client_deadline'] ?? null;
             @endphp
 
             @if($hasOverride)
@@ -166,6 +170,25 @@
                     <input type="number" name="warning_days" class="form-control"
                            value="{{ old('warning_days', $warnDays) }}" min="1" max="30" required>
                     <div style="font-size:.68rem;color:#94a3b8;margin-top:.2rem;">Hari sejak warning sampai hard lockout modal</div>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Interval Heartbeat (menit)</label>
+                    <input type="number" name="heartbeat_interval_minutes" class="form-control"
+                           value="{{ old('heartbeat_interval_minutes', $intervalMinutes) }}" min="1" max="1440"
+                           placeholder="global: {{ (int) ($resolved['heartbeat_interval'] / 60) }} menit">
+                    <div style="font-size:.68rem;color:#94a3b8;margin-top:.2rem;">Kosongkan untuk ikut setting global. Warning muncul setelah interval × tolerance tanpa heartbeat sukses.</div>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Client lisensi versi lama (v1)</label>
+                    <select name="legacy_client_action" class="form-control">
+                        <option value="" @selected($legacyAction === '')>Ikut global ({{ \App\Models\MasterConfig::get('licensing.legacy_client_action', 'dashboard') }})</option>
+                        <option value="dashboard" @selected($legacyAction === 'dashboard')>Hanya tandai di dashboard</option>
+                        <option value="warning" @selected($legacyAction === 'warning')>Warning terus, tanpa lockout</option>
+                        <option value="enforce" @selected($legacyAction === 'enforce')>Warning lalu lockout (wajib upgrade)</option>
+                    </select>
+                    <input type="date" name="legacy_client_deadline" class="form-control" style="margin-top:.35rem;"
+                           value="{{ old('legacy_client_deadline', $legacyDeadline ? \Illuminate\Support\Carbon::parse($legacyDeadline)->format('Y-m-d') : '') }}">
+                    <div style="font-size:.68rem;color:#94a3b8;margin-top:.2rem;">Untuk "wajib upgrade": heartbeat v1 ditolak mulai tanggal ini (kosong = mulai sekarang). Client v1 lalu menampilkan warning bawaannya selama Warning Days, kemudian terkunci.</div>
                 </div>
                 <button type="submit" class="btn btn-primary btn-sm">Save Policy</button>
             </form>

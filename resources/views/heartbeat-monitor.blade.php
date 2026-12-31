@@ -135,7 +135,7 @@
       <td class="mono">${loc}</td>
       <td class="mono">${esc(i.app_version||'—')}</td>
       <td>${rel(i.last_heartbeat)}<div class="mono">${fmt(i.last_heartbeat)}</div></td>
-      <td>${healthBadge(i.health)}</td>
+      <td>${healthBadge(i.health)}<div class="mono" style="font-size:.62rem;">${esc({normal:"lisensi aktif",warning:"WARNING",disabled:"NONAKTIF"}[i.license_state]||"")} · ${esc({current:"client v2",outdated:"v2 usang",legacy:"client v1"}[i.client_version]||"")}</div></td>
       <td class="mono">${esc(nextTxt)}</td>
       <td style="white-space:nowrap;">
         <button class="hm-diag" onclick="openDiagnose('${esc(i.hash)}')">🩺 Diagnose</button>

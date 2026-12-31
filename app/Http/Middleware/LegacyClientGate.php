@@ -124,7 +124,14 @@ class LegacyClientGate
         if (! $installation) {
             return;
         }
-        $installation->forceFill(['last_heartbeat_at' => now(), 'ip_address' => $request->ip(), 'client_protocol' => 1])->save();
+        // The first refusal keeps the previous heartbeat as the last success, so the dashboard counts
+        // the warning window from the same moment the old client does.
+        $installation->forceFill([
+            'last_success_at' => $installation->last_success_at ?? $installation->last_heartbeat_at,
+            'last_heartbeat_at' => now(),
+            'ip_address' => $request->ip(),
+            'client_protocol' => 1,
+        ])->save();
 
         try {
             LicenseLogsHeartbeat::create([

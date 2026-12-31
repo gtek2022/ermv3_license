@@ -144,6 +144,110 @@
 
 @section('content')
 
+{{-- ──────────────── PUSAT KONTROL LISENSI ──────────────── --}}
+<style>
+    .cc-cards{display:grid;grid-template-columns:repeat(7,1fr);gap:.6rem;margin-bottom:1rem}
+    .cc-card{border:1px solid #e2e8f0;background:#fff;border-radius:10px;padding:.7rem .8rem;text-align:left;cursor:pointer;transition:all .15s}
+    .cc-card:hover{transform:translateY(-1px);box-shadow:0 4px 14px rgba(15,23,42,.08)}
+    .cc-card.active{outline:2px solid #1a3a6b}
+    .cc-card b{display:block;font-size:1.4rem;line-height:1.1}.cc-card span{font-size:.68rem;color:#64748b}
+    .cc-green b{color:#16a34a}.cc-amber b{color:#d97706}.cc-red b{color:#dc2626}.cc-orange b{color:#ea580c}.cc-slate b{color:#334155}
+    .cc-grid{display:grid;grid-template-columns:380px 1fr;gap:1rem;margin-bottom:1.25rem;align-items:start}
+    .cc-badge{background:#fee2e2;color:#991b1b;border-radius:999px;padding:.05rem .45rem;font-size:.65rem;margin-left:.3rem}
+    .cc-item{display:flex;gap:.6rem;align-items:center;padding:.6rem 1rem;border-bottom:1px solid #f1f5f9}
+    .cc-item[data-alert]{cursor:pointer}.cc-item[data-alert]:hover{background:#f8fafc}
+    .cc-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0}
+    .cc-lv-critical .cc-dot{background:#dc2626}.cc-lv-warning .cc-dot{background:#f59e0b}.cc-lv-info .cc-dot{background:#3b82f6}
+    .cc-item-title{font-size:.76rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .cc-item-detail{font-size:.68rem;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .cc-item-when{font-size:.64rem;color:#94a3b8;white-space:nowrap}.cc-item-go{font-weight:700;color:#1a3a6b;text-decoration:none}
+    .cc-search{padding:.35rem .6rem;border:1px solid #cbd5e1;border-radius:7px;font-size:.74rem;width:240px}
+    .cc-table{width:100%;border-collapse:collapse;font-size:.74rem}
+    .cc-table th{position:sticky;top:0;background:#1a3a6b;color:#fff;font-size:.62rem;text-transform:uppercase;letter-spacing:.04em;padding:.5rem .6rem;text-align:left}
+    .cc-table td{padding:.5rem .6rem;border-bottom:1px solid #f1f5f9;vertical-align:top}
+    .cc-sub{font-size:.64rem;color:#94a3b8}.cc-pill{background:#e0ecff;color:#1e40af;border-radius:999px;padding:.1rem .5rem;font-size:.62rem;font-weight:700}
+    .cc-st,.cc-v,.cc-cron{display:inline-block;border-radius:999px;padding:.1rem .5rem;font-size:.64rem;font-weight:700}
+    .cc-st-normal{background:#dcfce7;color:#166534}.cc-st-warning{background:#fef3c7;color:#92400e}.cc-st-disabled{background:#fee2e2;color:#991b1b}
+    .cc-v-current{background:#dcfce7;color:#166534}.cc-v-outdated{background:#fef3c7;color:#92400e}.cc-v-legacy{background:#ffedd5;color:#9a3412}
+    .cc-cron-ok{background:#dcfce7;color:#166534}.cc-cron-stopped,.cc-cron-never{background:#fee2e2;color:#991b1b}.cc-cron-unknown{color:#94a3b8}
+    #cc-drawer{position:fixed;top:0;right:-460px;width:440px;height:100vh;background:#fff;box-shadow:-10px 0 30px rgba(15,23,42,.15);z-index:2000;transition:right .2s;padding:1.25rem;overflow:auto}
+    #cc-drawer.open{right:0}#cc-drawer h3{margin:0 0 .25rem;font-size:1rem}
+    #cc-drawer dl{display:grid;grid-template-columns:120px 1fr;gap:.35rem .75rem;font-size:.76rem;margin:1rem 0}
+    #cc-drawer dt{color:#64748b}#cc-drawer dd{margin:0;word-break:break-all}
+    #cc-drawer pre{background:#0f172a;color:#e2e8f0;border-radius:8px;padding:.75rem;font-size:.68rem;white-space:pre-wrap}
+    @media (max-width:1300px){.cc-cards{grid-template-columns:repeat(4,1fr)}.cc-grid{grid-template-columns:1fr}}
+</style>
+<div id="cc-host">@include('partials.control-center')</div>
+<div id="cc-drawer" aria-hidden="true">
+    <button type="button" class="btn btn-secondary btn-sm" style="float:right" onclick="ccCloseDrawer()">Tutup</button>
+    <h3 id="cc-d-title">Alert</h3><div id="cc-d-sub" style="font-size:.72rem;color:#64748b"></div>
+    <dl id="cc-d-list"></dl>
+    <pre id="cc-d-json"></pre>
+    <button type="button" class="btn btn-primary btn-sm" id="cc-d-review">Tandai sudah ditinjau</button>
+</div>
+@push('scripts')
+<script>
+(function () {
+    var filter = 'all', search = '', baseTitle = document.title.replace(/^\(\d+\)\s*/, '');
+    function applyFilter() {
+        var root = document.getElementById('cc-root'); if (!root) return;
+        root.querySelectorAll('.cc-card').forEach(function (c) { c.classList.toggle('active', c.dataset.filter === filter); });
+        root.querySelectorAll('.cc-table tbody tr').forEach(function (tr) {
+            var ok = filter === 'all' || tr.dataset.state === filter || (filter === 'legacy' && tr.dataset.version === 'legacy')
+                || (filter === 'cron' && (tr.dataset.cron === 'never' || tr.dataset.cron === 'stopped')) || (filter === 'silent' && tr.dataset.silent === '1');
+            if (ok && search) ok = tr.dataset.search.indexOf(search) !== -1;
+            tr.style.display = ok ? '' : 'none';
+        });
+        var n = root.dataset.alerts | 0; document.title = (n ? '(' + n + ') ' : '') + baseTitle;
+    }
+    document.addEventListener('click', function (e) {
+        var card = e.target.closest('.cc-card'); if (card) { filter = card.dataset.filter; applyFilter(); return; }
+        var item = e.target.closest('.cc-item[data-alert]'); if (item && !e.target.closest('a')) openAlert(item.dataset.alert);
+    });
+    document.addEventListener('input', function (e) { if (e.target.classList.contains('cc-search')) { search = e.target.value.toLowerCase().trim(); applyFilter(); } });
+    function refresh() {
+        if (document.hidden || document.getElementById('cc-drawer').classList.contains('open')) return;
+        fetch(@json(route('dashboard.control-center')), {headers: {'X-Requested-With': 'XMLHttpRequest'}, credentials: 'same-origin'})
+            .then(function (r) { return r.ok ? r.text() : null; })
+            .then(function (html) {
+                if (!html) return;
+                var keep = document.querySelector('.cc-search'); var val = keep ? keep.value : '';
+                document.getElementById('cc-host').innerHTML = html;
+                var s = document.querySelector('.cc-search'); if (s) s.value = val;
+                applyFilter();
+            }).catch(function () {});
+    }
+    var alertId = null;
+    function openAlert(id) {
+        alertId = id;
+        fetch(@json(url('dashboard/alerts')) + '/' + id, {credentials: 'same-origin'}).then(function (r) { return r.json(); }).then(function (a) {
+            document.getElementById('cc-d-title').textContent = a.label;
+            document.getElementById('cc-d-sub').textContent = a.event + ' · ' + a.severity + ' · ' + (a.occurred_at || '');
+            var rows = [['Aplikasi', a.app_code], ['Domain', a.domain], ['IP publik', (a.details && a.details.public_ip) || a.ip], ['Installation', a.installation_uuid], ['Fingerprint', a.fingerprint], ['Hostname', a.details && a.details.hostname], ['APP_URL', a.details && a.details.app_url], ['Domain terdaftar', a.details && a.details.declared_domain], ['Berulang', a.details && a.details.repeat_count]];
+            document.getElementById('cc-d-list').innerHTML = rows.filter(function (r) { return r[1]; }).map(function (r) { return '<dt>' + r[0] + '</dt><dd>' + String(r[1]).replace(/</g, '&lt;') + '</dd>'; }).join('');
+            document.getElementById('cc-d-json').textContent = JSON.stringify(a.details, null, 2);
+            document.getElementById('cc-drawer').classList.add('open');
+        });
+    }
+    window.ccCloseDrawer = function () { document.getElementById('cc-drawer').classList.remove('open'); };
+    document.getElementById('cc-d-review').addEventListener('click', function () {
+        if (!alertId) return;
+        fetch(@json(url('dashboard/alerts')) + '/' + alertId + '/review', {method: 'POST', credentials: 'same-origin', headers: {'X-CSRF-TOKEN': @json(csrf_token()), 'Accept': 'application/json'}})
+            .then(function () { ccCloseDrawer(); refresh(); });
+    });
+    applyFilter(); setInterval(refresh, 30000);
+    setInterval(function () {
+        document.querySelectorAll('.cc-countdown').forEach(function (el) {
+            var s = Math.round((new Date(el.dataset.at) - new Date()) / 1000);
+            if (s <= 0) { el.textContent = 'sudah lewat'; return; }
+            var d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+            el.textContent = (d ? d + 'h ' : '') + h + 'j ' + m + 'm lagi';
+        });
+    }, 1000);
+})();
+</script>
+@endpush
+
 {{-- ──────────────── STAT CARDS ──────────────── --}}
 <div class="stat-grid">
     <a href="{{ route('master.companies.index') }}" class="stat-card-link">

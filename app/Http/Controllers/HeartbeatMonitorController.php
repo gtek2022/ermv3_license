@@ -6,7 +6,9 @@ use App\Models\LicenseInstallation;
 use App\Models\LicenseLogsHeartbeat;
 use App\Models\LicenseLogsSuspicious;
 use App\Services\Licensing\HeartbeatPolicyResolver;
+use App\Services\Licensing\LicensePolicyResolver;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\View\View;
 use Vinkla\Hashids\Facades\Hashids;
 
@@ -49,61 +51,74 @@ class HeartbeatMonitorController extends Controller
         // licence may carry its own cadence. Judging a 6-hourly licence against a
         // 1-hourly threshold would file it as late while it was doing exactly what the
         // server told it to do.
-        $resolver  = app(HeartbeatPolicyResolver::class);
-        $global    = $resolver->globalInterval();
-        $ttlDays   = (int) config('licensing.offline_token.ttl_days', 7);
-        $nowTs     = now()->getTimestamp();
+        $resolver = app(HeartbeatPolicyResolver::class);
+        $global = $resolver->globalInterval();
+        $ttlDays = (int) config('licensing.offline_token.ttl_days', 7);
+        $nowTs = now()->getTimestamp();
 
         $installations = LicenseInstallation::with('licenseCompany.company')
             ->where('status', 'active')
             ->orderByDesc('last_heartbeat_at')
             ->get()
             ->map(function ($i) use ($nowTs, $ttlDays, $resolver) {
-                $interval  = $resolver->intervalFor($i->licenseCompany);
+                $interval = $resolver->intervalFor($i->licenseCompany);
                 $staleSecs = max(120, (int) ($interval * 1.5));
-                $ttlSecs   = max($staleSecs + 60, $ttlDays * 86400);
+                $ttlSecs = max($staleSecs + 60, $ttlDays * 86400);
 
                 $last = $i->last_heartbeat_at;
-                $age  = $last ? max(0, $nowTs - $last->getTimestamp()) : null;
+                $age = $last ? max(0, $nowTs - $last->getTimestamp()) : null;
 
                 $health = $this->classify($age, $staleSecs, $ttlSecs);
+                // The licence state as the client sees it: Normal / Warning / Disabled from the policy,
+                // not from token TTL. A client refused for being v1 still heartbeats, so freshness alone
+                // would show it online while it is counting down to lockout.
+                $policies = app(LicensePolicyResolver::class);
+                $licenseState = $policies->stateOf($i);
+                if ($licenseState['state'] === 'disabled' && $health !== 'never') {
+                    $health = 'expired';
+                }
 
                 $nextInSecs = ($age !== null) ? ($interval - $age) : null;
 
                 return [
-                    'hash'           => Hashids::encode($i->id),
-                    'uuid'           => $i->installation_uuid,
-                    'client_url'     => $this->clientDiagnosticsUrl($i->domain),
-                    'company'        => optional(optional($i->licenseCompany)->company)->name
+                    'hash' => Hashids::encode($i->id),
+                    'uuid' => $i->installation_uuid,
+                    'client_url' => $this->clientDiagnosticsUrl($i->domain),
+                    'company' => optional(optional($i->licenseCompany)->company)->name
                                         ?? optional($i->licenseCompany)->label
                                         ?? '—',
-                    'app_code'       => $i->app_code,
-                    'domain'         => $i->domain,
-                    'ip_address'     => $i->ip_address,
-                    'app_version'    => $i->app_version,
-                    'fingerprint'    => $i->fingerprint ? substr($i->fingerprint, 0, 12) . '…' : null,
+                    'app_code' => $i->app_code,
+                    'domain' => $i->domain,
+                    'ip_address' => $i->ip_address,
+                    'app_version' => $i->app_version,
+                    'fingerprint' => $i->fingerprint ? substr($i->fingerprint, 0, 12).'…' : null,
                     'last_heartbeat' => $last?->toIso8601String(),
-                    'age_seconds'    => $age,
-                    'days_since'     => $age !== null ? (int) floor($age / 86400) : null,
-                    'next_in_secs'   => $nextInSecs,
-                    'interval_secs'  => $interval,
-                    'health'         => $health,
-                    'violation'      => (int) ($i->violation_counter ?? 0),
+                    'age_seconds' => $age,
+                    'days_since' => $age !== null ? (int) floor($age / 86400) : null,
+                    'next_in_secs' => $nextInSecs,
+                    'interval_secs' => $interval,
+                    'health' => $health,
+                    'violation' => (int) ($i->violation_counter ?? 0),
+                    'license_state' => $licenseState['state'],
+                    'license_reason' => $licenseState['reason'],
+                    'disable_at' => $licenseState['disable_at'],
+                    'client_version' => $policies->versionStatus($i->client_version),
+                    'cron_tick_at' => $i->cron_last_tick_at?->toIso8601String(),
                 ];
             });
 
         // Summary tallies (computed in PHP from the mapped collection).
         $counts = [
-            'total'   => $installations->count(),
-            'online'  => $installations->where('health', 'online')->count(),
-            'late'    => $installations->where('health', 'late')->count(),
+            'total' => $installations->count(),
+            'online' => $installations->where('health', 'online')->count(),
+            'late' => $installations->where('health', 'late')->count(),
             'expired' => $installations->where('health', 'expired')->count(),
-            'never'   => $installations->where('health', 'never')->count(),
+            'never' => $installations->where('health', 'never')->count(),
         ];
 
         // Heartbeat traffic in the last 24h (Eloquent count queries).
-        $since   = now()->subDay();
-        $hb24Ok  = LicenseLogsHeartbeat::where('heartbeat_at', '>=', $since)
+        $since = now()->subDay();
+        $hb24Ok = LicenseLogsHeartbeat::where('heartbeat_at', '>=', $since)
             ->whereIn('status', ['success', 'verified'])->count();
         $hb24Bad = LicenseLogsHeartbeat::where('heartbeat_at', '>=', $since)
             ->whereNotIn('status', ['success', 'verified'])->count();
@@ -113,18 +128,18 @@ class HeartbeatMonitorController extends Controller
         $attention = $installations->whereIn('health', ['expired', 'late'])->values();
 
         return [
-            'now'                 => now()->toIso8601String(),
+            'now' => now()->toIso8601String(),
 
             // The global default. Individual rows carry their own `interval_secs`, which
             // differs whenever a licence has a per-licence override.
-            'interval_seconds'    => $global,
-            'ttl_days'            => $ttlDays,
-            'counts'              => $counts,
-            'heartbeats_24h_ok'   => $hb24Ok,
-            'heartbeats_24h_bad'  => $hb24Bad,
+            'interval_seconds' => $global,
+            'ttl_days' => $ttlDays,
+            'counts' => $counts,
+            'heartbeats_24h_ok' => $hb24Ok,
+            'heartbeats_24h_bad' => $hb24Bad,
             'unreviewed_suspicious' => LicenseLogsSuspicious::where('is_reviewed', false)->count(),
-            'installations'       => $installations->values(),
-            'attention'           => $attention,
+            'installations' => $installations->values(),
+            'attention' => $attention,
         ];
     }
 
@@ -135,11 +150,11 @@ class HeartbeatMonitorController extends Controller
      * poll so the table can page through everything without re-loading the
      * whole dashboard.
      */
-    public function logs(\Illuminate\Http\Request $request): JsonResponse
+    public function logs(Request $request): JsonResponse
     {
         $perPage = min(100, max(5, (int) $request->input('per_page', 20)));
-        $filter  = (string) $request->input('status', 'all');
-        $search  = trim((string) $request->input('search', ''));
+        $filter = (string) $request->input('status', 'all');
+        $search = trim((string) $request->input('search', ''));
 
         $query = LicenseLogsHeartbeat::with('licenseCompany.company')
             ->orderByDesc('heartbeat_at');
@@ -153,12 +168,12 @@ class HeartbeatMonitorController extends Controller
         if ($search !== '') {
             $query->where(function ($q) use ($search) {
                 $q->where('app_code', 'like', "%{$search}%")
-                  ->orWhere('ip_address', 'like', "%{$search}%")
-                  ->orWhere('domain', 'like', "%{$search}%")
-                  ->orWhere('failure_reason', 'like', "%{$search}%")
-                  ->orWhereHas('licenseCompany.company', function ($c) use ($search) {
-                      $c->where('name', 'like', "%{$search}%");
-                  });
+                    ->orWhere('ip_address', 'like', "%{$search}%")
+                    ->orWhere('domain', 'like', "%{$search}%")
+                    ->orWhere('failure_reason', 'like', "%{$search}%")
+                    ->orWhereHas('licenseCompany.company', function ($c) use ($search) {
+                        $c->where('name', 'like', "%{$search}%");
+                    });
             });
         }
 
@@ -166,28 +181,28 @@ class HeartbeatMonitorController extends Controller
 
         $rows = collect($page->items())->map(function ($h) {
             return [
-                'company'     => optional(optional($h->licenseCompany)->company)->name
+                'company' => optional(optional($h->licenseCompany)->company)->name
                                  ?? optional($h->licenseCompany)->label ?? '—',
-                'app_code'    => $h->app_code,
-                'ip_address'  => $h->ip_address,
+                'app_code' => $h->app_code,
+                'ip_address' => $h->ip_address,
                 'app_version' => $h->app_version,
-                'status'      => $h->status,
-                'ok'          => in_array($h->status, ['success', 'verified'], true),
-                'reason'      => $h->failure_reason,
-                'at'          => $h->heartbeat_at?->toIso8601String(),
+                'status' => $h->status,
+                'ok' => in_array($h->status, ['success', 'verified'], true),
+                'reason' => $h->failure_reason,
+                'at' => $h->heartbeat_at?->toIso8601String(),
             ];
         });
 
         return response()->json([
-            'success'    => true,
-            'data'       => $rows,
+            'success' => true,
+            'data' => $rows,
             'pagination' => [
                 'current_page' => $page->currentPage(),
-                'last_page'    => $page->lastPage(),
-                'per_page'     => $page->perPage(),
-                'total'        => $page->total(),
-                'from'         => $page->firstItem(),
-                'to'           => $page->lastItem(),
+                'last_page' => $page->lastPage(),
+                'per_page' => $page->perPage(),
+                'total' => $page->total(),
+                'from' => $page->firstItem(),
+                'to' => $page->lastItem(),
             ],
         ]);
     }
@@ -222,17 +237,17 @@ class HeartbeatMonitorController extends Controller
      */
     protected function diagnoseInstallation(LicenseInstallation $inst): array
     {
-        $company   = $inst->licenseCompany;
+        $company = $inst->licenseCompany;
 
         // Judge this install against the cadence it was actually given, override included.
-        $interval  = app(HeartbeatPolicyResolver::class)->intervalFor($company);
-        $ttlDays   = (int) config('licensing.offline_token.ttl_days', 7);
+        $interval = app(HeartbeatPolicyResolver::class)->intervalFor($company);
+        $ttlDays = (int) config('licensing.offline_token.ttl_days', 7);
         $staleSecs = max(120, (int) ($interval * 1.5));
-        $ttlSecs   = max($staleSecs + 60, $ttlDays * 86400);
+        $ttlSecs = max($staleSecs + 60, $ttlDays * 86400);
 
-        $last      = $inst->last_heartbeat_at;
-        $age       = $last ? max(0, now()->getTimestamp() - $last->getTimestamp()) : null;
-        $health    = $this->classify($age, $staleSecs, $ttlSecs);
+        $last = $inst->last_heartbeat_at;
+        $age = $last ? max(0, now()->getTimestamp() - $last->getTimestamp()) : null;
+        $health = $this->classify($age, $staleSecs, $ttlSecs);
         $daysSince = $age !== null ? (int) floor($age / 86400) : null;
 
         $latest = LicenseLogsHeartbeat::where('installation_id', $inst->id)
@@ -246,7 +261,7 @@ class HeartbeatMonitorController extends Controller
             : 0;
         $maxInstalls = (int) ($company->max_installations ?? 0);
 
-        $checks  = [];
+        $checks = [];
         $verdict = null; // first non-pass becomes the headline cause
 
         // 1. License status (server-side)
@@ -255,7 +270,7 @@ class HeartbeatMonitorController extends Controller
             $checks[] = $this->c('license_status', 'Status lisensi di server', 'fail',
                 "Lisensi berstatus \"{$licStatus}\". Server menolak refresh token → klien akan terus diminta aktivasi ulang.",
                 'Aktifkan kembali (reinstate) lisensi ini agar klien bisa berfungsi.');
-            $verdict = $verdict ?? $this->v('danger', 'Lisensi di-' . $licStatus . ' di server',
+            $verdict = $verdict ?? $this->v('danger', 'Lisensi di-'.$licStatus.' di server',
                 "Selama lisensi berstatus \"{$licStatus}\", token tidak akan diperpanjang dan klien akan minta aktivasi ulang.",
                 'Reinstate lisensi di halaman Licenses.');
         } else {
@@ -267,14 +282,14 @@ class HeartbeatMonitorController extends Controller
         if ($company && $company->expires_at) {
             if ($company->expires_at->isPast()) {
                 $checks[] = $this->c('license_expiry', 'Masa berlaku lisensi', 'fail',
-                    'Lisensi sudah KEDALUWARSA pada ' . $company->expires_at->format('d M Y H:i') . '.',
+                    'Lisensi sudah KEDALUWARSA pada '.$company->expires_at->format('d M Y H:i').'.',
                     'Perpanjang (renew) lisensi agar klien bisa aktif kembali.');
                 $verdict = $verdict ?? $this->v('danger', 'Lisensi kedaluwarsa',
-                    'Lisensi berakhir ' . $company->expires_at->format('d M Y') . '. Klien tidak bisa memperpanjang token.',
+                    'Lisensi berakhir '.$company->expires_at->format('d M Y').'. Klien tidak bisa memperpanjang token.',
                     'Renew lisensi di halaman Licenses.');
             } else {
                 $checks[] = $this->c('license_expiry', 'Masa berlaku lisensi', 'pass',
-                    'Berlaku sampai ' . $company->expires_at->format('d M Y') . '.', null);
+                    'Berlaku sampai '.$company->expires_at->format('d M Y').'.', null);
             }
         } else {
             $checks[] = $this->c('license_expiry', 'Masa berlaku lisensi', 'pass',
@@ -285,9 +300,9 @@ class HeartbeatMonitorController extends Controller
         if (in_array($inst->status, ['revoked', 'blacklisted'], true)) {
             $checks[] = $this->c('installation_status', 'Status instalasi', 'fail',
                 "Instalasi ini berstatus \"{$inst->status}\""
-                    . ($inst->revoke_reason ? " ({$inst->revoke_reason})" : '') . '. Token tidak akan diperpanjang.',
+                    .($inst->revoke_reason ? " ({$inst->revoke_reason})" : '').'. Token tidak akan diperpanjang.',
                 'Hapus revoke/blacklist jika instalasi ini sah.');
-            $verdict = $verdict ?? $this->v('danger', 'Instalasi di-' . $inst->status,
+            $verdict = $verdict ?? $this->v('danger', 'Instalasi di-'.$inst->status,
                 'Instalasi ini ditolak server, jadi klien akan minta aktivasi ulang.',
                 'Cek halaman Installations untuk memulihkan jika perlu.');
         } else {
@@ -297,18 +312,18 @@ class HeartbeatMonitorController extends Controller
 
         // 4. Heartbeat freshness vs token TTL
         $hbMsg = $last
-            ? ('Heartbeat sukses terakhir ' . $last->diffForHumans() . ' (' . $last->format('d M Y H:i') . ').')
+            ? ('Heartbeat sukses terakhir '.$last->diffForHumans().' ('.$last->format('d M Y H:i').').')
             : 'Belum pernah ada heartbeat sukses.';
         if ($health === 'expired') {
             $checks[] = $this->c('heartbeat', 'Kesegaran heartbeat', 'fail',
-                $hbMsg . " Sudah {$daysSince} hari (> TTL {$ttlDays} hari) → token offline klien kemungkinan SUDAH kedaluwarsa.",
+                $hbMsg." Sudah {$daysSince} hari (> TTL {$ttlDays} hari) → token offline klien kemungkinan SUDAH kedaluwarsa.",
                 'Penyebab di sisi klien: scheduler/cron mati atau server lisensi tak terjangkau dari klien. Cek halaman Diagnostics di klien.');
             $verdict = $verdict ?? $this->v('danger', 'Token klien kemungkinan sudah kedaluwarsa',
                 "Klien tidak heartbeat {$daysSince} hari (lebih dari TTL token {$ttlDays} hari). Token offline-nya habis sehingga aplikasi kembali ke halaman aktivasi.",
                 'Di sisi klien: pastikan cron "schedule:run" hidup dan koneksi ke server lisensi lancar. Token akan otomatis diperpanjang begitu heartbeat jalan lagi.');
         } elseif ($health === 'late') {
             $checks[] = $this->c('heartbeat', 'Kesegaran heartbeat', 'warn',
-                $hbMsg . ' Klien telat heartbeat tapi token MASIH berlaku.',
+                $hbMsg.' Klien telat heartbeat tapi token MASIH berlaku.',
                 'Pantau; jika berlanjut sampai > TTL, klien akan minta aktivasi ulang.');
         } elseif ($health === 'never') {
             $checks[] = $this->c('heartbeat', 'Kesegaran heartbeat', 'warn',
@@ -321,13 +336,13 @@ class HeartbeatMonitorController extends Controller
         if ($latest) {
             $ok = in_array($latest->status, ['success', 'verified'], true);
             $checks[] = $this->c('last_result', 'Hasil heartbeat terakhir', $ok ? 'pass' : 'fail',
-                'Status: ' . strtoupper((string) $latest->status)
-                    . ($latest->failure_reason ? ' — ' . $latest->failure_reason : '')
-                    . ' (' . optional($latest->heartbeat_at)->format('d M Y H:i') . ').',
+                'Status: '.strtoupper((string) $latest->status)
+                    .($latest->failure_reason ? ' — '.$latest->failure_reason : '')
+                    .' ('.optional($latest->heartbeat_at)->format('d M Y H:i').').',
                 $ok ? null : 'Lihat alasan kegagalan; bisa jadi fingerprint berubah atau lisensi ditolak.');
             if (! $ok) {
                 $verdict = $verdict ?? $this->v('danger', 'Heartbeat terakhir gagal',
-                    'Server menolak heartbeat terakhir: ' . ($latest->failure_reason ?: $latest->status) . '.',
+                    'Server menolak heartbeat terakhir: '.($latest->failure_reason ?: $latest->status).'.',
                     'Periksa detail penolakan; mungkin perlu aktivasi ulang atau pembersihan instalasi.');
             }
         }
@@ -350,10 +365,10 @@ class HeartbeatMonitorController extends Controller
         if ($suspicious->count() > 0) {
             $top = $suspicious->first();
             $checks[] = $this->c('suspicious', 'Event mencurigakan', 'warn',
-                $suspicious->count() . ' event belum direview (terbaru: ' . ($top->event_type ?? 'unknown') . ').',
+                $suspicious->count().' event belum direview (terbaru: '.($top->event_type ?? 'unknown').').',
                 'Bisa berarti fingerprint berubah/clone. Tinjau di halaman Installations.');
             $verdict = $verdict ?? $this->v('warning', 'Ada aktivitas mencurigakan',
-                $suspicious->count() . ' event belum direview — kemungkinan fingerprint berubah (pindah/clone server).',
+                $suspicious->count().' event belum direview — kemungkinan fingerprint berubah (pindah/clone server).',
                 'Tinjau event; jika pemindahan sah, revoke instalasi lama lalu aktivasi ulang di mesin baru.');
         }
 
@@ -366,21 +381,21 @@ class HeartbeatMonitorController extends Controller
 
         return [
             'installation' => [
-                'company'     => optional(optional($inst->licenseCompany)->company)->name
+                'company' => optional(optional($inst->licenseCompany)->company)->name
                                  ?? optional($inst->licenseCompany)->label ?? '—',
-                'app_code'    => $inst->app_code,
-                'domain'      => $inst->domain,
-                'ip_address'  => $inst->ip_address,
+                'app_code' => $inst->app_code,
+                'domain' => $inst->domain,
+                'ip_address' => $inst->ip_address,
                 'app_version' => $inst->app_version,
-                'hostname'    => $inst->hostname,
-                'status'      => $inst->status,
-                'health'      => $health,
+                'hostname' => $inst->hostname,
+                'status' => $inst->status,
+                'health' => $health,
                 'last_heartbeat' => $last?->toIso8601String(),
-                'days_since'  => $daysSince,
+                'days_since' => $daysSince,
                 'client_diagnostics_url' => $this->clientDiagnosticsUrl($inst->domain),
             ],
             'verdict' => $verdict,
-            'checks'  => $checks,
+            'checks' => $checks,
         ];
     }
 
@@ -411,7 +426,7 @@ class HeartbeatMonitorController extends Controller
             return null;
         }
 
-        return 'https://' . $host . self::CLIENT_DIAGNOSTICS_PATH;
+        return 'https://'.$host.self::CLIENT_DIAGNOSTICS_PATH;
     }
 
     /**

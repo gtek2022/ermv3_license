@@ -38,7 +38,7 @@ class SigningService
          * generateKeyPair() encrypts the private key with the package's passphrase scheme, so a key
          * issued here is usable by the token signer too.
          */
-        $key = new LicensingKey();
+        $key = new LicensingKey;
 
         if ($kid) {
             $key->kid = $kid;
@@ -61,7 +61,7 @@ class SigningService
         return LicensingKey::query()
             ->where('type', KeyType::Signing)
             ->where('status', KeyStatus::Active)
-            ->orderByRaw('CASE WHEN valid_until IS NULL OR valid_until > NOW() THEN 0 ELSE 1 END')
+            ->orderByRaw('CASE WHEN valid_until IS NULL OR valid_until > ? THEN 0 ELSE 1 END', [now()])
             ->orderByDesc('valid_from')
             ->first();
     }
@@ -147,7 +147,7 @@ class SigningService
         $stored = $key->getPrivateKey();
 
         if (! $stored) {
-            throw new RuntimeException('Signing key ' . $key->kid . ' has no private key on record.');
+            throw new RuntimeException('Signing key '.$key->kid.' has no private key on record.');
         }
 
         $decoded = base64_decode($stored, true);
