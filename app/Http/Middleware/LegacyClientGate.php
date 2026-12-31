@@ -22,7 +22,7 @@ use Symfony\Component\HttpFoundation\Response;
  *
  * Per licence (form Policy), default from master_configs licensing.legacy_client_action:
  *   dashboard  never refuse; the dashboard just flags the install as legacy
- *   warning    refuse, but accept one heartbeat every (warning_days - 1) days so lockout is never reached
+ *   warning    refuse, but accept one heartbeat 12 hours before the old client would lock, so it warns without locking
  *   enforce    refuse everything once legacy_client_deadline has passed (or at once without one)
  *
  * Refused heartbeats are still recorded, so the install never looks silent.
@@ -85,7 +85,7 @@ class LegacyClientGate
     }
 
     /**
-     * In warning mode, one heartbeat is let through every (warning_days - 1) days. That resets the
+     * In warning mode, one heartbeat is let through 12 hours before warning_days runs out. That resets the
      * old client's failure counter before warning_days runs out, so it warns without locking.
      */
     protected function dueForAcceptedBeat(?LicenseInstallation $installation, int $warningDays): bool
@@ -95,7 +95,8 @@ class LegacyClientGate
             return true;
         }
 
-        return Carbon::parse($last)->lte(now()->subDays(max(1, $warningDays - 1)));
+        // Half a day before the old client would lock, never less than an hour.
+        return Carbon::parse($last)->lte(now()->subHours(max(1, $warningDays * 24 - 12)));
     }
 
     /**
